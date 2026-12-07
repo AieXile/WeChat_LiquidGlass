@@ -23,6 +23,10 @@ public class LiquidGlassModule extends XposedModule {
         void after(XposedInterface.Chain chain) throws Throwable;
     }
 
+    interface BeforeCallback {
+        void before(XposedInterface.Chain chain) throws Throwable;
+    }
+
     public LiquidGlassModule() {
         sSelf = this;
     }
@@ -37,6 +41,21 @@ public class LiquidGlassModule extends XposedModule {
             throw new IllegalStateException("module instance not attached yet");
         }
         liquidGlassModule.hook(executable).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(new LiquidGlassModule$$ExternalSyntheticLambda1(afterCallback));
+    }
+
+    static void hookBefore(Executable executable, BeforeCallback beforeCallback) {
+        LiquidGlassModule liquidGlassModule = sSelf;
+        if (liquidGlassModule == null) {
+            throw new IllegalStateException("module instance not attached yet");
+        }
+        liquidGlassModule.hook(executable).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain -> {
+            try {
+                beforeCallback.before(chain);
+            } catch (Throwable th) {
+                logErr("before-hook failed", th);
+            }
+            return chain.proceed();
+        });
     }
 
     static /* synthetic */ Object lambda$hookAfter$1(AfterCallback afterCallback, XposedInterface.Chain chain) throws Throwable {
@@ -127,6 +146,9 @@ public class LiquidGlassModule extends XposedModule {
         sApp = hostAppForPackage;
         log(4, "target package loaded: " + String.valueOf(hostAppForPackage) + " classLoader=" + String.valueOf(packageLoadedParam.getDefaultClassLoader()));
         TabBarBridge.install(hostAppForPackage, packageLoadedParam.getDefaultClassLoader());
+        if (hostAppForPackage == HostApp.WECHAT) {
+            WeChatComposer.installTouchHook();
+        }
     }
 
     static void log(int i, String str) {
