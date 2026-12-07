@@ -1,0 +1,25 @@
+# LiquidGlass 0.2.3-backdrop.11
+
+这是从 `LiquidGlass-v0.2.3-backdrop.11.apk` 恢复的可编辑 Java 工程。使用标准 Gradle Wrapper 和 Android application 模块，包含原版微信、QQ 底栏玻璃效果、微信聊天输入栏及模块设置页。
+
+## 打开与构建
+
+在 Android Studio 中通过 **File → Open** 打开本目录 `liquidglass-android`。Gradle 使用 JDK 21，Wrapper 固定为 Gradle 9.9.1，Android Gradle Plugin 固定为 9.5.1。SDK Manager 需提供 Android SDK Platform 37.0 与 Build Tools 36.0.0。本机的 `local.properties` 已指向具备这两项的 SDK。换机器时由 Android Studio 设置 `sdk.dir`，或提供 `ANDROID_HOME`。
+
+在本目录的 PowerShell 中执行：
+
+```powershell
+.\gradlew.bat :app:assembleDebug :app:lintDebug
+```
+
+- APK 位于 `app/build/outputs/apk/debug/app-debug.apk`。
+- Lint 报告位于 `app/build/reports/lint-results-debug.html`。
+- 源码位于 `app/src/main/java`，字符串位于 `app/src/main/res`，LSPosed 元数据位于 `app/src/main/resources/META-INF/xposed`。
+
+## 基线与验证
+
+- 原版 APK 的 SHA-256 为 `236571869fb6103b170a0dd928b0d7420d62cc425b5b303a0faa190cdef03a1b`。Java 和资源由 JADX 1.5.7 从该包提取。对照原 DEX 修复了拖动指示器的分支、反射调用的异常路径及回调的 Java 编译问题。源码保留了部分反编译命名。
+- 原版包名 `io.github.liuran001.mmliquidglass`，版本名称 `0.2.3-backdrop.11`，版本号 `17`，最低 API `26`，目标 API `34`。新工程使用 API 37 编译。libxposed API `102.0.0` 仅用于编译，服务由 Maven 依赖 `io.github.libxposed:service:102.0.0` 提供。
+- 已完成干净构建和 Lint，共 0 个错误、22 条警告。已核对 APK 对齐、签名、设置页和服务 Provider、模块类，以及全部 7 项字符串的值和资源 ID。4 个 Xposed 元数据文件与原版逐字节相同。构建包中未发现 Liquify 或打包进去的 libxposed API 类。
+- Debug APK 使用本机 Android 调试证书。原版与重建包的证书不同，Android 无法直接覆盖安装。真机运行需在测试设备上安装后从模块设置页打开，并在 LSPosed 中验证微信、QQ 的模块加载、底栏点击和滑动，以及微信输入栏。此迁移尚未完成这些运行时验证。
+- 公开的 [WeChat-LiquidGlass v0.2.3 源码](https://github.com/liuran001/WeChat-LiquidGlass/tree/f2d40f4e40172aa6728cbc70485ca8cf727b930c) 用于核对来源与构建信息。`backdrop.11` 的恢复内容以本地原版 APK 为准。公开版本的 MIT 许可见 [LICENSE](LICENSE)。
