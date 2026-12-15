@@ -97,7 +97,7 @@ final class LiquidGlassInstaller {
             View view2 = this.bar;
             boolean z = view2 != null && (view2.getParent() instanceof LiquidGlassHostLayout);
             boolean z2 = SystemClock.uptimeMillis() > this.deadline;
-            if (z || z2) {
+            if (z || z2 || !GlassConfig.floatingTabs) {
                 View view3 = this.bar;
                 if (view3 != null && !z) {
                     view3.setAlpha(1.0f);
@@ -125,9 +125,25 @@ final class LiquidGlassInstaller {
     }
 
     static void scheduleInstall(Activity activity) {
-        sActivityRef = new WeakReference<>(activity);
         View decorView = activity.getWindow().getDecorView();
         LiquidGlassHostLayout liquidGlassHostLayout = sHostRef.get();
+        if (!GlassConfig.floatingTabs) {
+            // The installer changes window insets, pager dimensions and native tab parents.
+            // Rebuild only the decorated home when returning from Settings.
+            if (liquidGlassHostLayout != null && liquidGlassHostLayout.getRootView() == decorView) {
+                decorView.post(() -> {
+                    if (GlassConfig.floatingTabs || activity.isFinishing() || activity.isDestroyed()
+                            || sHostRef.get() != liquidGlassHostLayout) return;
+                    liquidGlassHostLayout.removeCallbacks(sPageBarSettle);
+                    liquidGlassHostLayout.detach();
+                    resetState();
+                    sActivityRef.clear();
+                    activity.recreate();
+                });
+            }
+            return;
+        }
+        sActivityRef = new WeakReference<>(activity);
         if (liquidGlassHostLayout == null) {
             hideStockBarUntilInstalled(decorView);
         } else if (LiquidGlassModule.app() == HostApp.WECHAT && liquidGlassHostLayout.getRootView() == decorView.getRootView()) {
@@ -139,6 +155,7 @@ final class LiquidGlassInstaller {
 
     /* JADX INFO: Access modifiers changed from: private */
     public static void tryInstall(Activity activity, View view, int i) {
+        if (!GlassConfig.floatingTabs) return;
         try {
             if (!activity.isFinishing() && !activity.isDestroyed()) {
                 LiquidGlassHostLayout liquidGlassHostLayout = sHostRef.get();
@@ -166,6 +183,7 @@ final class LiquidGlassInstaller {
     }
 
     private static void resetState() {
+        sPageExtent.cancel();
         sHostRef = new WeakReference<>(null);
         sTabViewRef = new WeakReference<>(null);
         sGlassRef = new WeakReference<>(null);
@@ -193,6 +211,7 @@ final class LiquidGlassInstaller {
     }
 
     private static void install(ViewGroup viewGroup) {
+        if (!GlassConfig.floatingTabs) return;
         ViewGroup viewGroup2 = viewGroup.getParent() instanceof ViewGroup ? (ViewGroup) viewGroup.getParent() : null;
         if (viewGroup2 == null || (viewGroup2 instanceof LiquidGlassHostLayout)) {
             return;
@@ -401,7 +420,7 @@ final class LiquidGlassInstaller {
 
     /* JADX INFO: Access modifiers changed from: private */
     public static void extendPagesToBottom(ViewGroup viewGroup) {
-        if (viewGroup == null) {
+        if (!GlassConfig.floatingTabs || viewGroup == null) {
             return;
         }
         ViewGroup viewGroup2 = viewGroup.getParent() instanceof ViewGroup ? (ViewGroup) viewGroup.getParent() : null;
@@ -643,6 +662,9 @@ final class LiquidGlassInstaller {
                     if (i > 0) {
                         sScrollerPad = i;
                         trackPaddedScroller(viewGroup2);
+                        if (LiquidGlassModule.app() == HostApp.WECHAT) {
+                            WeChatListEnd.attach(viewGroup2);
+                        }
                     }
                 } else if (z) {
                     padScrollersBottom((ViewGroup) childAt, i, i2 + 1);
@@ -999,7 +1021,7 @@ final class LiquidGlassInstaller {
             int iIdentityHashCode2 = (((iIdentityHashCode * 31) + System.identityHashCode(childAt)) * 31) + childAt.getVisibility();
             ViewGroup.LayoutParams layoutParams = childAt.getLayoutParams();
             int iIdentityHashCode3 = (iIdentityHashCode2 * 31) + System.identityHashCode(layoutParams);
-            int i2 = (layoutParams == null || layoutParams.width != 0) ? 0 : 1;
+            int i2 = layoutParams == null ? 0 : layoutParams.width * 31;
             if (layoutParams instanceof LinearLayout.LayoutParams) {
                 i2 |= ((LinearLayout.LayoutParams) layoutParams).weight == 0.0f ? 0 : 1;
             }
@@ -1167,6 +1189,9 @@ final class LiquidGlassInstaller {
                 if (scheduleTabStructureRefreshIfNeeded(liquidGlassHostLayout)) {
                     return true;
                 }
+                if (LiquidGlassModule.app() == HostApp.QQ) {
+                    alignQqTitles(sTabRowRef.get(), sTabViewRef.get());
+                }
                 maintainScrollerPadding();
                 sPageExtent.request();
                 maintainDropletGeometry();
@@ -1196,6 +1221,38 @@ final class LiquidGlassInstaller {
             }
         }
         return true;
+    }
+
+    // ColorOS can restore a taller inner TabLayout after ACTION_SEND while
+    // QQTabLayout keeps the actual icon height. Correct only overflowing labels.
+    private static void alignQqTitles(ViewGroup row, View bar) {
+        if (row == null || bar == null || row == bar || bar.getHeight() <= 0) return;
+        for (int i = 0; i < row.getChildCount(); i++) {
+            View slot = row.getChildAt(i);
+            if (slot.getVisibility() != View.VISIBLE) continue;
+            TextView label = findTabTitle(slot);
+            if (label == null || label.getVisibility() != View.VISIBLE || label.getHeight() <= 0) continue;
+            int y = 0;
+            View current = label;
+            while (current != bar && current.getParent() instanceof View) {
+                y += current.getTop();
+                current = (View) current.getParent();
+                y -= current.getScrollY();
+            }
+            if (current != bar) continue;
+            final int key = 0x7f5a0005;
+            Float original = (Float) label.getTag(key);
+            float base = original == null ? label.getTranslationY() : original;
+            int delta = TabGeometry.labelOffset(bar.getHeight(), y + Math.round(base), label.getHeight());
+            if (delta == 0 && original == null) continue;
+            if (delta == 0) label.setTag(key, null);
+            else if (original == null) {
+                label.setTag(key, base);
+                if (i == 0) LiquidGlassModule.log(4, "QQ title corrected: bar=" + bar.getHeight()
+                        + " row=" + row.getHeight() + " top=" + y + " dy=" + delta);
+            }
+            if (Math.abs(label.getTranslationY() - base - delta) > .5f) label.setTranslationY(base + delta);
+        }
     }
 
     private static void restoreWeChatSelection(LiquidGlassHostLayout liquidGlassHostLayout) {
@@ -1622,6 +1679,8 @@ final class LiquidGlassInstaller {
     }
 
     static void onTabChanged(View view, int i) {
+        GlassConfig.load(view.getContext());
+        if (!GlassConfig.floatingTabs) return;
         LiquidGlassHostLayout liquidGlassHostLayout = sHostRef.get();
         if (liquidGlassHostLayout != null && !liquidGlassHostLayout.isAttachedToWindow()) {
             resetState();
@@ -1642,6 +1701,7 @@ final class LiquidGlassInstaller {
     }
 
     static /* synthetic */ void lambda$onTabChanged$14(View view, int i) {
+        if (!GlassConfig.floatingTabs || !view.isAttachedToWindow()) return;
         try {
             install((ViewGroup) view);
             syncDropletSize(resolveTabSlot(i));

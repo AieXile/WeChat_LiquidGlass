@@ -34,16 +34,15 @@ import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import java.util.ArrayList;
-import java.util.Collections;
+import java.lang.ref.WeakReference;
 import java.util.List;
-import java.util.Set;
 import java.util.WeakHashMap;
 
 /* JADX INFO: loaded from: classes.dex */
 final class WeChatComposer extends Drawable {
     private static final String FOOTER_CLASS = "com.tencent.mm.pluginsdk.ui.chat.ChatFooter";
     private static final String CHATTING_SCROLL_CLASS = "com.tencent.mm.pluginsdk.ui.chat.ChattingScrollLayout";
-    private static final Set<View> WATCHED = Collections.newSetFromMap(new WeakHashMap<>());
+    private static final WeakHashMap<View, WeakReference<ComposerWatcher>> WATCHED = new WeakHashMap<>();
     private static final WeakHashMap<ViewGroup, WeChatComposer> ACTIVE_BY_FOOTER = new WeakHashMap<>();
     private static boolean touchHookInstalled;
 
@@ -243,19 +242,29 @@ final class WeChatComposer extends Drawable {
     }
 
     static void watch(View view) {
-        if (WATCHED.add(view)) {
+        if (GlassConfig.floatingChat && !WATCHED.containsKey(view)) {
             int identifier = view.getResources().getIdentifier("qhl", "id", HostApp.WECHAT.pkg);
             if (identifier == 0) {
                 return;
             }
             ViewTreeObserver viewTreeObserver = view.getViewTreeObserver();
             ComposerWatcher composerWatcher = new ComposerWatcher(view, identifier);
+            WATCHED.put(view, new WeakReference<>(composerWatcher));
+            view.addOnAttachStateChangeListener(composerWatcher);
             viewTreeObserver.addOnGlobalLayoutListener(composerWatcher);
             viewTreeObserver.addOnPreDrawListener(composerWatcher);
         }
     }
 
-    private static final class ComposerWatcher implements ViewTreeObserver.OnGlobalLayoutListener, ViewTreeObserver.OnPreDrawListener {
+    static void stopWatching() {
+        for (WeakReference<ComposerWatcher> ref : new ArrayList<>(WATCHED.values())) {
+            ComposerWatcher watcher = ref.get();
+            if (watcher != null) watcher.dispose();
+        }
+    }
+
+    private static final class ComposerWatcher implements ViewTreeObserver.OnGlobalLayoutListener,
+            ViewTreeObserver.OnPreDrawListener, View.OnAttachStateChangeListener {
         private WeChatComposer composer;
         private final View decor;
         private final int rowId;
@@ -265,8 +274,26 @@ final class WeChatComposer extends Drawable {
             this.rowId = i;
         }
 
+        @Override public void onViewAttachedToWindow(View view) {}
+        @Override public void onViewDetachedFromWindow(View view) { dispose(); }
+
+        void dispose() {
+            WATCHED.remove(decor);
+            decor.removeOnAttachStateChangeListener(this);
+            ViewTreeObserver observer = decor.getViewTreeObserver();
+            if (observer.isAlive()) {
+                observer.removeOnGlobalLayoutListener(this);
+                observer.removeOnPreDrawListener(this);
+            }
+            if (composer != null) {
+                composer.restore();
+                composer = null;
+            }
+        }
+
         @Override
         public void onGlobalLayout() {
+            if (!GlassConfig.floatingChat) return;
             WeChatComposer weChatComposer = this.composer;
             if (weChatComposer != null) {
                 if (weChatComposer.row.isAttachedToWindow() && this.composer.row.isShown()) {
@@ -363,7 +390,7 @@ final class WeChatComposer extends Drawable {
         this.expandBtn = find(row, "b0i");
         this.micOverlay = find(fieldSurface, "mep");
         this.micFade = find(fieldSurface, "l5t");
-        this.speechFade = find(field, "sw9");
+        this.speechFade = WeChatLayout.speechFade(field);
         this.editor = findEditText(fieldSurface);
 
         ViewGroup scrollLayout = null;
@@ -373,7 +400,7 @@ final class WeChatComposer extends Drawable {
             ViewGroup parent = (ViewGroup) footer.getParent();
             if (parent.getClass().getName().equals(CHATTING_SCROLL_CLASS) || "bqg".equals(entryName(parent))) {
                 scrollLayout = parent;
-                View bki = find(parent, "bki");
+                View bki = WeChatLayout.unique(parent, "com.tencent.mm.pluginsdk.ui.chat.ChattingContent");
                 if (bki instanceof ViewGroup) {
                     content = (ViewGroup) bki;
                 }
@@ -389,7 +416,8 @@ final class WeChatComposer extends Drawable {
         this.chatContent = content;
         this.chatWallpaperHolder = content != null ? find(content, "bk_") : null;
         this.chatWallpaperView = content != null ? find(content, "bka") : null;
-        this.chatListContainer = content != null ? find(content, "vcg") : null;
+        this.chatListContainer = content != null ? WeChatLayout.unique(content,
+                "com.tencent.mm.ui.widget.pulldown.MMWeUIBounceView") : null;
         this.chatBackgroundRoot = bgRoot;
         this.chatList = content != null ? findScrollableList(content) : null;
 
@@ -466,6 +494,7 @@ final class WeChatComposer extends Drawable {
             LiquidGlassModule.hookBefore(
                     ViewGroup.class.getMethod("dispatchTouchEvent", MotionEvent.class),
                     chain -> {
+                        if (!GlassConfig.floatingChat) return;
                         Object self = chain.getThisObject();
                         if (!(self instanceof ViewGroup)) return;
                         WeChatComposer composer = ACTIVE_BY_FOOTER.get(self);

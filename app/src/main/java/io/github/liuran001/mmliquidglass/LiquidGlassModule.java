@@ -94,11 +94,16 @@ public class LiquidGlassModule extends XposedModule {
             if (arg instanceof Activity) {
                 Activity activity = (Activity) arg;
                 String name = arg.getClass().getName();
-                if (hostApp == HostApp.WECHAT) {
+                GlassConfig.load(activity);
+                try {
+                    HostSettings.onResume(activity, hostApp);
+                } catch (RuntimeException e) {
+                    logErr("settings page unavailable", e);
+                }
+                if (hostApp == HostApp.WECHAT && GlassConfig.floatingChat) {
                     WeChatComposer.watch(activity.getWindow().getDecorView());
                 }
                 if (hostApp.launcherActivity.equals(name)) {
-                    GlassConfig.load(activity);
                     sResumeHits++;
                     if (sResumeHits <= 3 || sResumeHits % 20 == 0) {
                         log(4, "home activity onResume #" + sResumeHits);
@@ -117,7 +122,7 @@ public class LiquidGlassModule extends XposedModule {
             return;
         }
         try {
-            SharedPreferences remotePreferences = getRemotePreferences("appearance");
+            SharedPreferences remotePreferences = getRemotePreferences(GlassConfig.MODULE_PREFS);
             this.appearance = remotePreferences;
             remotePreferences.registerOnSharedPreferenceChangeListener(this.appearanceListener);
             updateAppearance(this.appearance);
@@ -128,9 +133,9 @@ public class LiquidGlassModule extends XposedModule {
 
     /* JADX INFO: Access modifiers changed from: private */
     public static void updateAppearance(SharedPreferences sharedPreferences) {
-        boolean z = sharedPreferences.getBoolean("black_tabs", false);
-        if (GlassConfig.blackTabs != z) {
-            GlassConfig.blackTabs = z;
+        boolean previous = GlassConfig.blackTabs;
+        GlassConfig.setDefaultBlack(sharedPreferences.getBoolean(GlassConfig.BLACK_TABS, false));
+        if (GlassConfig.blackTabs != previous) {
             LiquidGlassInstaller.invalidateAppearance();
         }
     }

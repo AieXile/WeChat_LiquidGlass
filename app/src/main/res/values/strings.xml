@@ -1,10 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">底栏液态玻璃</string>
-    <string name="black_tabs">黑色底栏图标</string>
-    <string name="black_tabs_summary">将微信和 QQ 底栏的图标和文字切为黑色。关闭时使用应用原色。</string>
-    <string name="save_error">设置未保存，请重新打开此页面再试。</string>
-    <string name="service_error">暂时无法读取 LSPosed 设置。</string>
-    <string name="service_waiting">等待 LSPosed 连接。请确认模块已启用。</string>
-    <string name="settings_restart">如果底栏颜色未立即更新，请重启微信或 QQ。</string>
+    <string name="framework_scope">%1$s   ·   %2$s</string>
 </resources>

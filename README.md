@@ -2,6 +2,16 @@
 
 这是从 `LiquidGlass-v0.2.3-backdrop.11.apk` 恢复的可编辑 Java 工程。使用标准 Gradle Wrapper 和 Android application 模块，包含原版微信、QQ 底栏玻璃效果、微信聊天输入栏及模块设置页。
 
+## 使用
+
+在 LSPosed 中启用模块，勾选微信或 QQ 后重启对应应用。模块首页提供教程和框架状态，「关于项目」显示项目地址及本机信息。
+
+- 微信首页底栏开关位于「我 → 设置 → 界面与显示 → 支持横屏模式」下方。
+- 微信聊天输入栏开关位于「我 → 设置 → 聊天」的转文字提示选项下方。
+- QQ 底栏开关位于「头像 → 设置 → 通用 → 主页底部导航栏设置 → 频道」下方。
+
+颜色开关跟随各自的首页悬浮底栏。关闭底栏后保留颜色选择。当前已核对的构建、已知限制和验证命令见 [兼容性记录](COMPATIBILITY.md)。
+
 ## 打开与构建
 
 在 Android Studio 中通过 **File → Open** 打开本目录 `liquidglass-android`。Gradle 使用 JDK 21，Wrapper 固定为 Gradle 9.9.1，Android Gradle Plugin 固定为 9.5.1。SDK Manager 需提供 Android SDK Platform 37.0 与 Build Tools 36.0.0。本机的 `local.properties` 已指向具备这两项的 SDK。换机器时由 Android Studio 设置 `sdk.dir`，或提供 `ANDROID_HOME`。

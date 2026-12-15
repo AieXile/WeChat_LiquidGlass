@@ -34,6 +34,8 @@ final class TabBarBridge {
                 for (String str2 : hostApp.tabSwitchMethods) {
                     try {
                         Method methodSwitchMethod = switchMethod(clsLoadClass, str2);
+                        if (methodSwitchMethod.getReturnType() != void.class
+                                || java.lang.reflect.Modifier.isStatic(methodSwitchMethod.getModifiers())) continue;
                         boolean z = methodSwitchMethod.getDeclaringClass() != clsLoadClass;
                         if (hashSet.add(methodSwitchMethod)) {
                             LiquidGlassModule.hookAfter(methodSwitchMethod, new TabBarBridge$$ExternalSyntheticLambda0(z));
@@ -84,12 +86,13 @@ final class TabBarBridge {
         if (viewGroupFindTabView != null) {
             return viewGroupFindTabView;
         }
-        ViewGroup viewGroupFindTabRowByShape = findTabRowByShape(view);
-        if (viewGroupFindTabRowByShape == null) {
+        java.util.ArrayList<ViewGroup> matches = new java.util.ArrayList<>(2);
+        collectShapes(view, matches);
+        if (matches.size() != 1) {
             return null;
         }
-        ViewGroup viewGroupTightestWrapper = tightestWrapper(viewGroupFindTabRowByShape);
-        LiquidGlassModule.log(MAX_TABS, "tab bar class not found; matched by shape instead: " + viewGroupTightestWrapper.getClass().getName() + " tabs=" + viewGroupFindTabRowByShape.getChildCount());
+        ViewGroup viewGroupTightestWrapper = matches.get(0);
+        LiquidGlassModule.log(MAX_TABS, "unique tab bar by shape: " + viewGroupTightestWrapper.getClass().getName());
         return viewGroupTightestWrapper;
     }
 
@@ -142,32 +145,15 @@ final class TabBarBridge {
         return z || i2 == 1;
     }
 
-    private static ViewGroup findTabRowByShape(View view) {
-        ViewGroup viewGroup = null;
-        if (view != null && view.getVisibility() == View.VISIBLE) {
-            if (view instanceof LiquidGlassHostLayout) {
-                return null;
-            }
-            viewGroup = looksLikeTabRow(view) ? (ViewGroup) view : null;
-            if (view instanceof ViewGroup) {
-                ViewGroup viewGroup2 = (ViewGroup) view;
-                for (int i = 0; i < viewGroup2.getChildCount(); i++) {
-                    ViewGroup viewGroupFindTabRowByShape = findTabRowByShape(viewGroup2.getChildAt(i));
-                    if (viewGroupFindTabRowByShape != null && (viewGroup == null || lowerOnScreen(viewGroupFindTabRowByShape, viewGroup))) {
-                        viewGroup = viewGroupFindTabRowByShape;
-                    }
-                }
-            }
+    private static void collectShapes(View view, java.util.List<ViewGroup> matches) {
+        if (!(view instanceof ViewGroup) || view instanceof LiquidGlassHostLayout
+                || view.getVisibility() != View.VISIBLE || matches.size() > 1) return;
+        ViewGroup group = (ViewGroup) view;
+        if (looksLikeTabRow(group)) {
+            ViewGroup wrapper = tightestWrapper(group);
+            if (!matches.contains(wrapper)) matches.add(wrapper);
         }
-        return viewGroup;
-    }
-
-    private static boolean lowerOnScreen(View view, View view2) {
-        int[] iArr = new int[2];
-        int[] iArr2 = new int[2];
-        view.getLocationOnScreen(iArr);
-        view2.getLocationOnScreen(iArr2);
-        return iArr[1] + view.getHeight() > iArr2[1] + view2.getHeight();
+        for (int i = 0; i < group.getChildCount(); i++) collectShapes(group.getChildAt(i), matches);
     }
 
     private static ViewGroup tightestWrapper(ViewGroup viewGroup) {

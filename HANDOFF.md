@@ -1,5 +1,32 @@
 # WeChat LiquidGlass 交接交付文档
 
+## 2026-12-15 多版本适配与界面修正
+
+最新版以 [兼容性记录](COMPATIBILITY.md) 为准。应用内开关仍在原位置。模块主页只保留教程、运行状态和关于入口，已移除全局颜色开关与按压涟漪。下文为历史验证记录。
+
+## 2026-12-15 应用内开关
+
+主工程基于 `89c6702`。QQ 在「设置 → 通用 → 主页底部导航栏设置」的「频道」下方，微信在「设置 → 界面与显示」的「支持横屏模式」下方，微信聊天栏开关在「设置 → 聊天」的「展示「可按住 转文字」」下方。首页悬浮底栏、底栏图标和文字变黑分别由两个应用保存。微信聊天悬浮输入栏可独立切换。首页悬浮底栏关闭后，返回首页时重建已装饰的 Activity，恢复原生布局。再次开启时沿用原颜色选择。
+
+沿用 `LiquidGlassModule` 对 `android.app.Instrumentation.callActivityOnResume(android.app.Activity): void` 的后置回调。新增 `HostSettings` 检查页面和控件结构，无匹配则跳过插入。各自私有的 `wx_liquid_glass_cfg` 保存 `floating_tabs`、`black_tabs` 和微信的 `floating_chat`。首次单独修改颜色前使用 LSPosed 的 `appearance/black_tabs`。清除宿主应用数据会重置对应设置。
+
+| 真机安装包（均为 base，无 split，热更新情况未核实） | SHA-256 | 实测入口 |
+| --- | --- | --- |
+| 微信 8.0.80（3220） | `024c53bfc192c463d56b66a676d9133f6d5b1cdcd435601d02d4f6632a333152` | `com.tencent.mm.plugin.setting.ui.setting_new.CommonSettingsUI` 的 Toolbar 标题和 WxRecyclerView 内唯一匹配的开关行 |
+| QQ 9.3.90（17090） | `b52a195f6c95f6e6710b242caf0e0e1b69fdfbae76afea4b22a62c6e4b7a4cb0` | `com.tencent.mobileqq.activity.QPublicFragmentActivity` 的 `public_fragment_class` 为 `com.tencent.mobileqq.fragment.BottomTabSetting.NewBottomTabSettingFragment`，校验 SettingOverScrollRecyclerView 和唯一的频道开关 |
+
+魅族 21、Android 16、LSPosed 2.2.2 实测。从正常入口打开，日志命中 WeChat native rows added、QQ native rows added after channel 和五项 native settings 读写回调。离开并重新进入后无重复，关闭首页悬浮栏时颜色开关禁用。开关首页后通过 dumpsys activity 核对原生底栏父节点和宽度，重启后确认设置保留。两端均验证选中项原色与黑色切换。微信在文件传输助手中验证了原生和悬浮输入栏，首页关闭时聊天仍可开启。未覆盖其他构建、横屏、系统深色和读屏。构建及 lintDebug 通过，0 错误、23 警告。
+
+### 原生设置项适配
+
+本地 DEX 核对和真机视图树验证。微信在两个简体中文页面分别匹配一个原生开关。以同类控件的尺寸创建 `com.tencent.mm.ui.widget.MMSwitchBtn(Context)`，调用 `setCheck(boolean): void`、`setSwitchListener(iu5.l2): void`，由 `iu5.l2.onStatusChange(boolean): void` 保存。新增行跟随列表项回收，退出时移除监听。
+
+QQ 复用 `com.tencent.mobileqq.widget.listitem.QUIListItemAdapter.q: java.util.List` 中原有模型及监听，在唯一的频道项后插入两个 `x(x$b, x$c)` 模型。开关由 `x$c$f(boolean, CompoundButton.OnCheckedChangeListener, boolean)` 配置，调用 `QUIListItemAdapter.i0(Group[]): void` 交回 QQ 渲染。真机视图树确认三个 `com.tencent.widget.Switch`。版本升级时需重新检查混淆名和原生行结构。
+
+已装测试包 SHA-256 为 `e6bfb8a15119ca697c3ec79f5505c931db5d26b3d29b48f3c97dbb6df4c833bc`。
+
+## 2026-12-07 原交接记录
+
 - **交接日期**：2026-12-07
 - **代码仓库**：`liquidglass-android`（GitHub 远端：`https://github.com/AieXile/WeChat_LiquidGlass.git`，分支：`main`）
 - **模块版本**：`io.github.liuran001.mmliquidglass` `0.2.3-backdrop.11`（`versionCode = 17`）

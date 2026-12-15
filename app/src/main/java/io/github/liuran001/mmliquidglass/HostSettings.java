@@ -1,0 +1,72 @@
+package io.github.liuran001.mmliquidglass;
+
+import android.app.Activity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.TextView;
+
+final class HostSettings {
+    private static final String WX_PAGE = "com.tencent.mm.plugin.setting.ui.setting_new.CommonSettingsUI";
+    private static final String QQ_PAGE = "com.tencent.mobileqq.activity.QPublicFragmentActivity";
+    private static final String QQ_FRAGMENT = "com.tencent.mobileqq.fragment.BottomTabSetting.NewBottomTabSettingFragment";
+    static final String TABS = "首页悬浮底栏";
+    static final String BLACK = "底栏图标和文字变黑";
+    static final String CHAT = "聊天悬浮输入栏";
+
+    private HostSettings() {}
+
+    static void onResume(Activity activity, HostApp app) {
+        String page = activity.getClass().getName();
+        if (app == HostApp.WECHAT) {
+            if (!WX_PAGE.equals(page)) return;
+        } else if (!QQ_PAGE.equals(page)
+                || !QQ_FRAGMENT.equals(activity.getIntent().getStringExtra("public_fragment_class"))) {
+            return;
+        }
+        View root = activity.getWindow().getDecorView();
+        root.post(() -> attach(activity, root, app, 0));
+    }
+
+    private static void attach(Activity activity, View root, HostApp app, int attempt) {
+        if (activity.isFinishing() || activity.isDestroyed() || !root.isAttachedToWindow()) return;
+        try {
+            boolean wx = app == HostApp.WECHAT;
+            View list = find(root, wx ? "com.tencent.mm.view.recyclerview.WxRecyclerView"
+                    : "com.tencent.mobileqq.setting.widget.SettingOverScrollRecyclerView");
+            if (list instanceof ViewGroup && ((ViewGroup) list).getChildCount() > 0) {
+                if (wx) {
+                    View toolbar = find(root, "androidx.appcompat.widget.Toolbar");
+                    TextView title = toolbar == null ? null : toolbar.findViewById(android.R.id.text1);
+                    if (title != null && title.length() > 0) {
+                        WeChatSettings.bind((ViewGroup) list, title.getText().toString());
+                        return;
+                    }
+                } else if (QQSettings.bind((ViewGroup) list)) {
+                    return;
+                }
+            }
+            if (attempt < 5) root.postDelayed(() -> attach(activity, root, app, attempt + 1), 140);
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
+            LiquidGlassModule.logErr("native settings unavailable: " + app, e);
+        }
+    }
+
+    static View find(View root, String name) {
+        if (name.equals(root.getClass().getName())) return root;
+        if (root instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) root;
+            for (int i = 0; i < group.getChildCount(); i++) {
+                View match = find(group.getChildAt(i), name);
+                if (match != null) return match;
+            }
+        }
+        return null;
+    }
+
+    static void change(String key, boolean value) {
+        GlassConfig.save(key, value);
+        if (GlassConfig.BLACK_TABS.equals(key)) LiquidGlassInstaller.invalidateAppearance();
+        if (GlassConfig.FLOATING_CHAT.equals(key) && !value) WeChatComposer.stopWatching();
+        LiquidGlassModule.log(4, "native settings " + key + "=" + value);
+    }
+}

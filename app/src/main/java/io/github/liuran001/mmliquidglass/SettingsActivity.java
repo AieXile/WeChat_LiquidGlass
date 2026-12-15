@@ -1,200 +1,221 @@
 package io.github.liuran001.mmliquidglass;
 
 import android.app.Activity;
-import android.content.SharedPreferences;
+import android.content.Intent;
+import android.graphics.*;
+import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
-import android.widget.CompoundButton;
-import android.widget.LinearLayout;
-import android.widget.Switch;
-import android.widget.TextView;
+import android.view.Gravity;
+import android.view.View;
+import android.widget.*;
 import io.github.libxposed.service.XposedService;
 import io.github.libxposed.service.XposedServiceHelper;
-import java.util.concurrent.ExecutorService;
+import java.lang.ref.WeakReference;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Executor;
 
-/* JADX INFO: loaded from: classes.dex */
-public final class SettingsActivity extends Activity {
-    private static boolean listening;
-    private static SettingsActivity screen;
-    private static XposedService service;
-    private Switch blackTabs;
-    private int generation;
-    private SharedPreferences preferences;
-    private TextView status;
-    private boolean updatingSwitch;
+public class SettingsActivity extends Activity {
+    static final int BLUE = 0xff1666df, INK = 0xff102745, MUTED = 0xff546a84, BG = 0xfff2f7ff;
+    static final String PROJECT = "WeChat_LiquidGlass";
+    static final String URL = "https://github.com/AieXile/" + PROJECT;
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
-    private static final ExecutorService IO = Executors.newSingleThreadExecutor();
+    private static final Executor IO = Executors.newSingleThreadExecutor();
+    private static WeakReference<SettingsActivity> active = new WeakReference<>(null);
+    private static XposedService service;
+    private static boolean listening;
+    private static String framework = "等待框架连接";
+    private static String scope = "";
+    LinearLayout body;
+    TextView status, version;
 
-    @Override // android.app.Activity
-    protected void onCreate(Bundle bundle) {
-        super.onCreate(bundle);
-        LinearLayout linearLayout = new LinearLayout(this);
-        linearLayout.setOrientation(LinearLayout.VERTICAL);
-        linearLayout.setPadding(dp(24), dp(32), dp(24), dp(24));
-        linearLayout.addView(text(R.string.app_name, 26.0f));
-        Switch r1 = new Switch(this);
-        this.blackTabs = r1;
-        r1.setText(R.string.black_tabs);
-        this.blackTabs.setTextSize(17.0f);
-        this.blackTabs.setMinHeight(dp(56));
-        LinearLayout.LayoutParams layoutParams = new LinearLayout.LayoutParams(-1, -2);
-        layoutParams.topMargin = dp(20);
-        linearLayout.addView(this.blackTabs, layoutParams);
-        linearLayout.addView(text(R.string.black_tabs_summary, 14.0f));
-        TextView textViewText = text(R.string.service_waiting, 14.0f);
-        this.status = textViewText;
-        textViewText.setPadding(0, dp(16), 0, 0);
-        this.status.setAccessibilityLiveRegion(1);
-        linearLayout.addView(this.status);
-        setContentView(linearLayout);
-        this.blackTabs.setEnabled(false);
-        this.blackTabs.setOnCheckedChangeListener(new SettingsActivity$$ExternalSyntheticLambda1(this));
-        screen = this;
+    @Override protected void onCreate(Bundle state) {
+        super.onCreate(state);
+        getWindow().setStatusBarColor(BG);
+        getWindow().setNavigationBarColor(BG);
+        getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
+                | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
+        ScrollView scroll = new ScrollView(this);
+        scroll.setBackgroundColor(BG);
+        scroll.setFillViewport(true);
+        body = column();
+        body.setPadding(dp(18), dp(12), dp(18), dp(28));
+        scroll.addView(body);
+        buildPage();
+        setContentView(scroll);
         if (!listening) {
             listening = true;
-            XposedServiceHelper.registerListener(new AnonymousClass1());
-        }
-        load();
-    }
-
-    /* JADX INFO: renamed from: lambda$onCreate$0$io-github-liuran001-mmliquidglass-SettingsActivity, reason: not valid java name */
-    /* synthetic */ void m29x5159fa85(CompoundButton compoundButton, boolean z) {
-        if (this.updatingSwitch || this.preferences == null) {
-            return;
-        }
-        save(z);
-    }
-
-    /* JADX INFO: renamed from: io.github.liuran001.mmliquidglass.SettingsActivity$1, reason: invalid class name */
-    static class AnonymousClass1 implements XposedServiceHelper.OnServiceListener {
-        AnonymousClass1() {
-        }
-
-        @Override // io.github.libxposed.service.XposedServiceHelper.OnServiceListener
-        public void onServiceBind(XposedService xposedService) {
-            SettingsActivity.MAIN.post(new SettingsActivity$1$$ExternalSyntheticLambda0(xposedService));
-        }
-
-        static /* synthetic */ void lambda$onServiceBind$0(XposedService xposedService) {
-            SettingsActivity.service = xposedService;
-            if (SettingsActivity.screen != null) {
-                SettingsActivity.screen.load();
-            }
-        }
-
-        @Override // io.github.libxposed.service.XposedServiceHelper.OnServiceListener
-        public void onServiceDied(XposedService xposedService) {
-            SettingsActivity.MAIN.post(new SettingsActivity$1$$ExternalSyntheticLambda1(xposedService));
-        }
-
-        static /* synthetic */ void lambda$onServiceDied$1(XposedService xposedService) {
-            if (SettingsActivity.service == xposedService) {
-                SettingsActivity.service = null;
-                if (SettingsActivity.screen != null) {
-                    SettingsActivity.screen.load();
+            XposedServiceHelper.registerListener(new XposedServiceHelper.OnServiceListener() {
+                @Override public void onServiceBind(XposedService bound) {
+                    MAIN.post(() -> { service = bound; refresh(); });
                 }
+                @Override public void onServiceDied(XposedService lost) {
+                    MAIN.post(() -> {
+                        if (service != lost) return;
+                        service = null;
+                        framework = "框架未连接";
+                        scope = "";
+                        update();
+                    });
+                }
+            });
+        }
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        active = new WeakReference<>(this);
+        update();
+        refresh();
+    }
+
+    private static void refresh() {
+        XposedService bound = service;
+        if (bound == null) return;
+        IO.execute(() -> {
+            try {
+                String name = bound.getFrameworkName() + " " + bound.getFrameworkVersion();
+                String targets = "";
+                try {
+                    java.util.List<String> apps = bound.getScope();
+                    boolean wx = apps.contains("com.tencent.mm"), qq = apps.contains("com.tencent.mobileqq");
+                    targets = wx && qq ? "微信、QQ 已勾选" : wx ? "已勾选微信" : qq ? "已勾选 QQ" : "尚未勾选应用";
+                } catch (RuntimeException ignored) {}
+                String result = targets;
+                MAIN.post(() -> {
+                    if (service == bound) { framework = name; scope = result; update(); }
+                });
+            } catch (RuntimeException e) {
+                MAIN.post(() -> {
+                    if (service == bound) { framework = "暂时无法读取版本"; scope = ""; update(); }
+                });
             }
-        }
+        });
     }
 
-    @Override // android.app.Activity
-    protected void onDestroy() {
-        this.generation++;
-        if (screen == this) {
-            screen = null;
-        }
-        super.onDestroy();
+    private static void update() {
+        SettingsActivity page = active.get();
+        if (page == null || page.isDestroyed()) return;
+        if (page.status != null) page.status.setText(scope.isEmpty()
+                ? framework : page.getString(R.string.framework_scope, framework, scope));
+        if (page.version != null) page.version.setText(framework);
     }
 
-    /* JADX INFO: Access modifiers changed from: private */
-    public void load() {
-        int i = this.generation + 1;
-        this.generation = i;
-        this.preferences = null;
-        this.blackTabs.setEnabled(false);
-        this.status.setText(R.string.service_waiting);
-        XposedService xposedService = service;
-        if (xposedService == null) {
-            return;
-        }
-        IO.execute(new SettingsActivity$$ExternalSyntheticLambda5(this, xposedService, i));
-    }
-
-    /* JADX INFO: renamed from: lambda$load$3$io-github-liuran001-mmliquidglass-SettingsActivity, reason: not valid java name */
-    /* synthetic */ void m28lambda$load$3$iogithubliuran001mmliquidglassSettingsActivity(XposedService xposedService, int i) {
-        try {
-            SharedPreferences remotePreferences = xposedService.getRemotePreferences("appearance");
-            MAIN.post(new SettingsActivity$$ExternalSyntheticLambda2(this, i, remotePreferences, remotePreferences.getBoolean("black_tabs", false)));
-        } catch (RuntimeException unused) {
-            MAIN.post(new SettingsActivity$$ExternalSyntheticLambda3(this, i));
-        }
-    }
-
-    /* JADX INFO: renamed from: lambda$load$1$io-github-liuran001-mmliquidglass-SettingsActivity, reason: not valid java name */
-    /* synthetic */ void m26lambda$load$1$iogithubliuran001mmliquidglassSettingsActivity(int i, SharedPreferences sharedPreferences, boolean z) {
-        if (this.generation == i) {
-            this.preferences = sharedPreferences;
-            showChecked(z);
-            this.blackTabs.setEnabled(true);
-            this.status.setText(R.string.settings_restart);
-        }
-    }
-
-    /* JADX INFO: renamed from: lambda$load$2$io-github-liuran001-mmliquidglass-SettingsActivity, reason: not valid java name */
-    /* synthetic */ void m27lambda$load$2$iogithubliuran001mmliquidglassSettingsActivity(int i) {
-        if (this.generation == i) {
-            this.status.setText(R.string.service_error);
-        }
-    }
-
-    private void save(boolean z) {
-        SharedPreferences sharedPreferences = this.preferences;
-        int i = this.generation;
-        this.blackTabs.setEnabled(false);
-        IO.execute(new SettingsActivity$$ExternalSyntheticLambda4(this, sharedPreferences, z, i));
-    }
-
-    /* JADX INFO: renamed from: lambda$save$5$io-github-liuran001-mmliquidglass-SettingsActivity, reason: not valid java name */
-    /* synthetic */ void m31lambda$save$5$iogithubliuran001mmliquidglassSettingsActivity(SharedPreferences sharedPreferences, boolean z, int i) {
-        boolean zCommit;
-        try {
-            zCommit = sharedPreferences.edit().putBoolean("black_tabs", z).commit();
-        } catch (RuntimeException unused) {
-            zCommit = false;
-        }
-        MAIN.post(new SettingsActivity$$ExternalSyntheticLambda0(this, i, zCommit, z));
-    }
-
-    /* JADX INFO: renamed from: lambda$save$4$io-github-liuran001-mmliquidglass-SettingsActivity, reason: not valid java name */
-    /* synthetic */ void m30lambda$save$4$iogithubliuran001mmliquidglassSettingsActivity(int i, boolean z, boolean z2) {
-        if (this.generation == i) {
-            if (z) {
-                this.blackTabs.setEnabled(true);
-                this.status.setText(R.string.settings_restart);
-            } else {
-                showChecked(true ^ z2);
-                this.preferences = null;
-                this.status.setText(R.string.save_error);
+    void buildPage() {
+        LinearLayout nav = horizontal();
+        TextView brand = text("LiquidGlass", 19, INK, true);
+        nav.addView(brand, new LinearLayout.LayoutParams(0, -2, 1));
+        TextView about = action("关于项目  ›");
+        about.setOnClickListener(v -> startActivity(new Intent(this, AboutActivity.class)));
+        nav.addView(about);
+        add(body, nav, 0);
+        FrameLayout banner = new FrameLayout(this);
+        GradientDrawable sky = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                new int[]{0xff1254d5, 0xff2478f5, 0xff55adff});
+        sky.setCornerRadius(dp(24));
+        banner.setBackground(sky);
+        banner.setClipToOutline(true);
+        banner.addView(new View(this) {
+            final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+            @Override protected void onSizeChanged(int w, int h, int oldW, int oldH) {
+                float x=w-dp(37), y=dp(28), r=dp(69);
+                paint.setShader(new LinearGradient(x-r,y-r,x+r,y+r,
+                        new int[]{0x99ffffff,0x10bdeaff,0x665dbfff,0xbeefffff}, null, Shader.TileMode.CLAMP));
             }
-        }
+            @Override protected void onDraw(Canvas c) {
+                float x=getWidth()-dp(37), y=dp(28), r=dp(69);
+                c.drawCircle(x,y,r,paint);
+                paint.setStyle(Paint.Style.STROKE);
+                paint.setStrokeWidth(dp(1));
+                c.drawCircle(x,y,r-1,paint);
+                paint.setStrokeWidth(dp(4));
+                c.drawCircle(x,y,r-dp(11),paint);
+                paint.setStyle(Paint.Style.FILL);
+            }
+            @Override protected void onMeasure(int widthSpec, int heightSpec) {
+                setMeasuredDimension(MeasureSpec.getSize(widthSpec), MeasureSpec.getMode(heightSpec) == MeasureSpec.EXACTLY
+                        ? MeasureSpec.getSize(heightSpec) : 0);
+            }
+        }, -1, -1);
+        LinearLayout copy = column();
+        copy.setPadding(dp(21),dp(24),dp(18),dp(23));
+        add(copy, text("底栏液态玻璃", 25, Color.WHITE, true), 0);
+        status = text("", 13, Color.WHITE, false);
+        status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        add(copy, status, 10);
+        banner.addView(copy, -1, -2);
+        add(body, banner, 10);
+        add(body, text("使用指南", 19, INK, true), 24);
+        add(body, text("在 LSPosed 中启用模块，勾选需要的应用并重启该应用。开关在各自的设置页里。", 14, MUTED, false), 7);
+        LinearLayout wx = card();
+        add(wx, text("微信", 18, BLUE, true), 0);
+        route(wx, "首页悬浮底栏", "我 → 设置 → 界面与显示", "在「支持横屏模式」下方开启。");
+        divider(wx);
+        route(wx, "聊天悬浮输入栏", "我 → 设置 → 聊天", "在「可按住 转文字」下方单独开启。");
+        LinearLayout qq = card();
+        add(qq, text("QQ", 18, BLUE, true), 0);
+        route(qq, "首页悬浮底栏", "头像 → 设置 → 通用 → 主页底部导航栏设置", "在「频道」下方开启。");
+        add(body, text("开启首页悬浮底栏后，可在同一页将底栏图标和文字设为黑色。两款应用分别保存设置。", 13, MUTED, false), 16);
     }
 
-    private void showChecked(boolean z) {
-        this.updatingSwitch = true;
-        this.blackTabs.setChecked(z);
-        this.updatingSwitch = false;
+    private void route(LinearLayout card, String title, String path, String note) {
+        add(card, text(title, 16, INK, true), 12);
+        add(card, text(path, 14, INK, false), 6);
+        add(card, text(note, 13, MUTED, false), 3);
     }
 
-    private TextView text(int i, float f) {
-        TextView textView = new TextView(this);
-        textView.setText(i);
-        textView.setTextSize(f);
-        return textView;
+    int dp(int value) { return Math.round(value * getResources().getDisplayMetrics().density); }
+    LinearLayout column() {
+        LinearLayout layout = new LinearLayout(this);
+        layout.setOrientation(LinearLayout.VERTICAL);
+        return layout;
     }
-
-    private int dp(int i) {
-        return Math.round(i * getResources().getDisplayMetrics().density);
+    LinearLayout horizontal() {
+        LinearLayout layout = new LinearLayout(this);
+        layout.setGravity(Gravity.CENTER_VERTICAL);
+        return layout;
+    }
+    LinearLayout card() {
+        LinearLayout card = column();
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(Color.WHITE);
+        bg.setCornerRadius(dp(19));
+        card.setBackground(bg);
+        card.setPadding(dp(18), dp(17), dp(18), dp(18));
+        add(body, card, 14);
+        return card;
+    }
+    void divider(LinearLayout parent) {
+        View line = new View(this);
+        line.setBackgroundColor(0xffe5edf8);
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, 1);
+        params.topMargin = dp(15);
+        parent.addView(line, params);
+    }
+    void add(LinearLayout parent, View child, int top) {
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
+        params.topMargin = dp(top);
+        parent.addView(child, params);
+    }
+    TextView action(String title) {
+        TextView button = text(title, 15, BLUE, true);
+        button.setBackground(null);
+        button.setForeground(null);
+        button.setOnFocusChangeListener((view, focused) ->
+                button.setTextColor(focused ? INK : BLUE));
+        button.setMinHeight(dp(48));
+        button.setGravity(Gravity.CENTER_VERTICAL);
+        button.setFocusable(true);
+        return button;
+    }
+    TextView text(String value, float size, int color, boolean bold) {
+        TextView label = new TextView(this);
+        label.setText(value);
+        label.setTextSize(size);
+        label.setTextColor(color);
+        label.setLineSpacing(0, 1.1f);
+        if (bold) label.setTypeface(Typeface.DEFAULT_BOLD);
+        return label;
     }
 }
