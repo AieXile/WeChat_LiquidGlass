@@ -7,3 +7,16 @@ build/
 *.keystore
 *.p12
 *.dpapi
+
+# Local engineering notes, host inspection and release drafts
+/BUILDING.md
+/COMPATIBILITY.md
+/HANDOFF.md
+/tools/CheckHost.java
+/release-notes/
+/local/
+*.apk
+*.idsig
+*.aab
+*.log
+*.env

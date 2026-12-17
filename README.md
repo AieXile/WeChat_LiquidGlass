@@ -2,7 +2,7 @@
 
 为 Android 微信和 QQ 添加悬浮玻璃底栏，也可以单独开启微信聊天输入栏。文字模式下，表情按钮在输入框内。切到语音模式，它会分离成独立的圆形按钮。
 
-**[下载正式版 APK](https://github.com/AieXile/WeChat_LiquidGlass/releases/latest) · [查看已测试版本](COMPATIBILITY.md) · [开发与构建](BUILDING.md)**
+**[下载正式版 APK](https://github.com/AieXile/WeChat_LiquidGlass/releases/latest) · [版本记录](https://github.com/AieXile/WeChat_LiquidGlass/releases)**
 
 > [!WARNING]
 > **仅供学习、研究和个人测试。** 本项目与腾讯、微信、QQ 及 Apple 均无官方关联。模块通过 LSPosed 在应用进程中修改界面，可能触发账号风控，存在功能受限或封号风险。请勿使用主账号测试。
@@ -13,7 +13,7 @@
 
 | 文字输入 | 按住说话 |
 | --- | --- |
-| ![表情按钮嵌在输入框右端](docs/text.png) | ![表情按钮与语音按钮分开](docs/voice.png) |
+| ![表情按钮嵌在输入框右端](.github/assets/text.png) | ![表情按钮与语音按钮分开](.github/assets/voice.png) |
 
 ## 玻璃效果来自哪里？
 
@@ -44,7 +44,7 @@
 
 **没有开关，或者更新微信后效果失常？**
 
-先检查作用域、应用语言和[兼容性记录](COMPATIBILITY.md)。同一版本号的不同安装包也可能有差异。表中的「静态候选」只表示在安装包里找到了相关控件。
+先检查作用域和应用语言。微信 8.0.80（3220）、QQ 9.3.70（16410）和 9.3.90（17090）有过真机测试。同版本的不同渠道包也可能存在差异。
 
 **怎么反馈问题？**
 
@@ -56,4 +56,6 @@
 
 ## 源码与许可
 
-工程从 `LiquidGlass-v0.2.3-backdrop.11.apk` 恢复。原模块采用 [MIT 许可](LICENSE)，Liquify 和 AndroidLiquidGlass 采用 Apache-2.0 许可。基线校验、构建命令和发布流程见[开发文档](BUILDING.md)。
+使用 JDK 21、Android SDK Platform 37.0 和 Build Tools 36.0.0。在项目根目录运行 `./gradlew :app:assembleDebug`，Windows 使用 `.\gradlew.bat :app:assembleDebug`。
+
+工程从 `LiquidGlass-v0.2.3-backdrop.11.apk` 恢复。原模块采用 [MIT 许可](LICENSE)，Liquify 和 AndroidLiquidGlass 采用 Apache-2.0 许可。
