@@ -6,6 +6,14 @@ import android.view.ViewGroup;
 final class WeChatLayout {
     private WeChatLayout() {}
 
+    static int id(View v, String name) {
+        return v.getResources().getIdentifier(name, "id", HostApp.WECHAT.pkg);
+    }
+
+    static boolean night(View v) {
+        return (v.getResources().getConfiguration().uiMode & 48) == 32;
+    }
+
     // The same child is sve / sw9 / sxq on CN 3200 / 3220 / 3240. Match the
     // sibling of the speech controls, not an id that also exists on other pages.
     static View speechFade(View field) {

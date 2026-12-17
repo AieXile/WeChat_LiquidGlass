@@ -154,6 +154,7 @@ public class LiquidGlassModule extends XposedModule {
         TabBarBridge.install(hostAppForPackage, packageLoadedParam.getDefaultClassLoader());
         if (hostAppForPackage == HostApp.WECHAT) {
             WeChatComposer.installTouchHook();
+            WeChatMenus.install();
         }
     }
 

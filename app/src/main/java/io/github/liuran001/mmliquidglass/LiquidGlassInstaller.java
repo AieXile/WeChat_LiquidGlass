@@ -328,6 +328,7 @@ final class LiquidGlassInstaller {
             if (this.val$host != sHostRef.get()) return;
             this.val$host.attach();
             HostDiagnostics.record(this.val$tabView, DiagnosticEvent.ATTACHED);
+            if (LiquidGlassModule.app() == HostApp.WECHAT) WeChatHeader.home(this.val$host.getRootView());
             int initial = LiquidGlassModule.app() == HostApp.WECHAT
                     ? visibleTabSelection(sTabRowRef.get()) : TabBarBridge.currentIndex(this.val$tabView);
             syncDropletSize(initial);
@@ -680,6 +681,7 @@ final class LiquidGlassInstaller {
                         trackPaddedScroller(viewGroup2);
                         if (LiquidGlassModule.app() == HostApp.WECHAT) {
                             WeChatListEnd.attach(viewGroup2);
+                            WeChatCards.attach(viewGroup2);
                         }
                     }
                 } else if (z) {
@@ -1287,6 +1289,10 @@ final class LiquidGlassInstaller {
             return;
         }
         liquidGlassHostLayout.invalidate();
+    }
+
+    static int selectedWeChatPage() {
+        return sLastIndex;
     }
 
     private static int visibleTabSelection(ViewGroup viewGroup) {

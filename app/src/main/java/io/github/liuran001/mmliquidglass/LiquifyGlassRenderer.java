@@ -147,7 +147,7 @@ final class LiquifyGlassRenderer {
             + "        half4 tintPremul = half4(tintColor.rgb * tintColor.a, tintColor.a);\n"
             + "        color = tintPremul * half(mask) + color * (half(1.0) - tintColor.a);\n"
             + "    }\n"
-            + "    color.rgb = min(color.rgb + lightMix * color.a, half3(color.a));\n"
+            + "    color.rgb = clamp(color.rgb + lightMix * color.a, half3(0.0), half3(color.a));\n"
             + "    if (highlightWidth > 0.0 && highlightIntensity > 0.0) {\n"
             + "        float aligned = abs(dot(grad, highlightNormal));\n"
             + "        float directional = mix(aligned, 1.0, highlightAmbient) * confidence;\n"
@@ -216,7 +216,10 @@ final class LiquifyGlassRenderer {
             + "    float2 fieldGradient = field.yz;\n"
             + "    float2 nearestCenter = nearest.xy;\n"
             + "    float2 nearestHalfSize = nearest.zw;\n"
-            + "    half3 lightMix = glowColor.rgb * spot;\n"
+            // A soft vertical reflection follows each moving surface, including a multiline pill.
+            + "    float v = clamp((p.y - nearest.y) / max(nearest.w, 1.0), -1.0, 1.0);\n"
+            + "    half bevel = half(0.058 * smoothstep(0.52, 1.0, abs(v)) - 0.021 * (1.0 - abs(v)));\n"
+            + "    half3 lightMix = glowColor.rgb * spot + half3(bevel);\n"
             + SHADE_TAIL;
 
     private final boolean shaderSupported;
@@ -428,7 +431,7 @@ final class LiquifyGlassRenderer {
         lights[i + 3] = glow;
     }
 
-    void drawButtons(Canvas canvas, RenderNode rawBackdrop, int backdropPad, float rowLuminance, float density) {
+    void drawButtons(Canvas canvas, RenderNode rawBackdrop, int backdropPad, float rowLuminance, float density, boolean night) {
         if (count == 0) return;
         if (shaderSupported && rawBackdrop != null && canvas.isHardwareAccelerated() && Build.VERSION.SDK_INT >= 33) {
             try {
@@ -452,15 +455,15 @@ final class LiquifyGlassRenderer {
                     shader.setFloatUniform("params", params);
                     shader.setFloatUniform("lights", lights);
 
-                    boolean lightBg = rowLuminance > 0.45f;
+                    boolean lightBg = !night && rowLuminance > .42f;
                     shader.setColorUniform("glowColor", Color.WHITE);
-                    shader.setColorUniform("tintColor", adaptiveFrostTint(rowLuminance, 0.20f, 0.08f));
+                    shader.setColorUniform("tintColor", lightBg ? 0x52ffffff : (rowLuminance > .42f ? 0xb8232328 : 0x752e2e33));
                     shader.setColorUniform("highlightColor", Color.WHITE);
-                    shader.setFloatUniform("highlightIntensity", lightBg ? 0.78f : 0.40f);
-                    shader.setFloatUniform("highlightWidth", Math.max(1.5f, 1.4f * density));
+                    shader.setFloatUniform("highlightIntensity", lightBg ? 0.91f : 0.34f);
+                    shader.setFloatUniform("highlightWidth", Math.max(1.5f, 2.1f * density));
                     shader.setFloatUniform("highlightNormal", LIGHT_ANGLE_COS, LIGHT_ANGLE_SIN);
                     shader.setFloatUniform("highlightAmbient", 0.48f);
-                    shader.setColorUniform("hairlineColor", lightBg ? 0x69141820 : 0x36FFFFFF);
+                    shader.setColorUniform("hairlineColor", lightBg ? 0x52141820 : 0x4cFFFFFF);
                     shader.setFloatUniform("hairlineWidth", Math.max(1.0f, 0.55f * density));
 
                     RenderNode layer = layers[0];
@@ -488,7 +491,7 @@ final class LiquifyGlassRenderer {
         for (int i = 0; i < count * 4; i += 4) {
             fallbackRect.set(rects[i] - rects[i + 2], rects[i + 1] - rects[i + 3],
                     rects[i] + rects[i + 2], rects[i + 1] + rects[i + 3]);
-            drawFallbackGlass(canvas, fallbackRect, params[i], rowLuminance, 1f, 0);
+            drawFallbackGlass(canvas, fallbackRect, params[i], night ? 0f : rowLuminance, 1f, 0);
         }
     }
 
