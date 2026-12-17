@@ -11,6 +11,7 @@ import android.graphics.Path;
 import android.graphics.PixelFormat;
 import android.graphics.PorterDuff;
 import android.graphics.RecordingCanvas;
+import android.graphics.Rect;
 import android.graphics.RectF;
 import android.graphics.RenderNode;
 import android.graphics.drawable.Drawable;
@@ -27,7 +28,6 @@ import android.view.ViewGroup;
 import android.view.ViewOutlineProvider;
 import android.view.ViewParent;
 import android.view.ViewTreeObserver;
-import android.widget.AbsListView;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.ImageView;
@@ -36,6 +36,7 @@ import android.widget.TextView;
 import java.util.ArrayList;
 import java.lang.ref.WeakReference;
 import java.util.List;
+import java.util.IdentityHashMap;
 import java.util.WeakHashMap;
 
 /* JADX INFO: loaded from: classes.dex */
@@ -46,12 +47,12 @@ final class WeChatComposer extends Drawable {
     private static final WeakHashMap<ViewGroup, WeChatComposer> ACTIVE_BY_FOOTER = new WeakHashMap<>();
     private static boolean touchHookInstalled;
 
-    private static final float OUTER_MARGIN_DP = 14.0f;
+    private static final float OUTER_MARGIN_DP = 20.0f;
     private static final float CIRCLE_DIAMETER_DP = 44.0f;
-    private static final float GAP_DP = 9.0f;
+    private static final float GAP_DP = 4.5f;
     private static final float ROW_TOP_PAD_DP = 8.0f;
-    private static final float ROW_BOTTOM_PAD_DP = 8.0f;
-    private static final float BACKDROP_PAD_DP = 36.0f;
+    private static final float ROW_BOTTOM_PAD_DP = 10.0f;
+    private static final float BACKDROP_PAD_DP = 58.0f;
     private static final float PANEL_CORNER_DP = 24.0f;
     private static final int LUMINANCE_GRID = 5;
 
@@ -61,12 +62,22 @@ final class WeChatComposer extends Drawable {
     private final View footerContent;
     private final View rowSup;
     private final ViewGroup chatScrollLayout;
-    private final ViewGroup chatContent;
     private final View chatWallpaperHolder;
-    private final View chatWallpaperView;
-    private final View chatListContainer;
     private final View chatBackgroundRoot;
-    private final ViewGroup chatList;
+    private final ViewGroup chatContent;
+    private final ViewGroup messageList;
+    private int wallpaperHeight;
+    private int extendedHeight;
+    private boolean wallpaperResized;
+    private final Paint voiceInk = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private int recordStartPadding;
+    private int waveSpace;
+    private float micAlpha, speechAlpha;
+    private int rowStart, rowEnd;
+    private final IdentityHashMap<View, Drawable> clearedSurfaces = new IdentityHashMap<>();
+    private final IdentityHashMap<View, float[]> transforms = new IdentityHashMap<>();
+    private final List<ViewGroup> clippedChildren = new ArrayList<>();
+    private final List<ViewGroup> clippedPadding = new ArrayList<>();
 
     private final RectF pillRect = new RectF();
     private final RectF toggleRect = new RectF();
@@ -80,6 +91,7 @@ final class WeChatComposer extends Drawable {
     private final RectF txToggleRect = new RectF();
     private final RectF txEmojiRect = new RectF();
     private final RectF txAddRect = new RectF();
+    private final float[] litSend = new float[2];
     private final RectF txSendRect = new RectF();
     private final RectF txExpandRect = new RectF();
     private final RectF panelCardRectInBacking = new RectF();
@@ -167,6 +179,7 @@ final class WeChatComposer extends Drawable {
     private final List<ColorStateList> originalFieldIconTints = new ArrayList<>();
     private final List<ColorFilter> originalFieldIconFilters = new ArrayList<>();
     private boolean rowForegroundCaptured;
+    private boolean foregroundApplied;
 
     private final int originalFrameStart;
     private final int originalFrameTop;
@@ -180,9 +193,6 @@ final class WeChatComposer extends Drawable {
     private int originalRecordLeftMargin;
     private int originalRecordRightMargin;
     private boolean marginsCaptured;
-    private int originalListPadBottom;
-    private boolean originalListClipToPadding;
-    private boolean listStateCaptured;
 
     private final ViewGroup panel;
     private final Button record;
@@ -205,9 +215,14 @@ final class WeChatComposer extends Drawable {
     private RectF activeTouchRect;
     private final int[] touchRowLoc = new int[2];
 
-    private final Spring voiceSpring = new Spring(0.68f, 240.0f, 0.001f, 0.0f);
+    private final ComposerMorph morph = new ComposerMorph();
+    private int emojiImageAlpha;
+    private final Rect emojiReveal = new Rect();
+    private Rect originalEmojiClip;
+    private boolean revealingEmoji;
+    private boolean togglePreview;
+    private long confirmDeadlineMs;
     private boolean voiceMode;
-    private float voiceProgress;
     private boolean styled;
 
     private boolean animScheduled;
@@ -245,6 +260,7 @@ final class WeChatComposer extends Drawable {
         if (GlassConfig.floatingChat && !WATCHED.containsKey(view)) {
             int identifier = view.getResources().getIdentifier("qhl", "id", HostApp.WECHAT.pkg);
             if (identifier == 0) {
+            HostDiagnostics.record(view, DiagnosticEvent.CHAT_ID);
                 return;
             }
             ViewTreeObserver viewTreeObserver = view.getViewTreeObserver();
@@ -310,6 +326,8 @@ final class WeChatComposer extends Drawable {
                     if (parent.getClass().getName().equals(WeChatComposer.FOOTER_CLASS)) {
                         WeChatComposer weChatComposerBind = WeChatComposer.bind((ViewGroup) viewFindViewById, (ViewGroup) parent);
                         this.composer = weChatComposerBind;
+                        HostDiagnostics.record(viewFindViewById, weChatComposerBind == null
+                                ? DiagnosticEvent.CHAT_LAYOUT : DiagnosticEvent.CHAT_BOUND);
                         if (weChatComposerBind != null) {
                             weChatComposerBind.refresh();
                             return;
@@ -414,12 +432,11 @@ final class WeChatComposer extends Drawable {
         }
         this.chatScrollLayout = scrollLayout;
         this.chatContent = content;
+        View list = content == null ? null : WeChatLayout.unique(content,
+                "com.tencent.mm.pluginsdk.ui.tools.ScrollControlRecyclerView");
+        this.messageList = list instanceof ViewGroup && "bp0".equals(entryName(list)) ? (ViewGroup) list : null;
         this.chatWallpaperHolder = content != null ? find(content, "bk_") : null;
-        this.chatWallpaperView = content != null ? find(content, "bka") : null;
-        this.chatListContainer = content != null ? WeChatLayout.unique(content,
-                "com.tencent.mm.ui.widget.pulldown.MMWeUIBounceView") : null;
         this.chatBackgroundRoot = bgRoot;
-        this.chatList = content != null ? findScrollableList(content) : null;
 
         this.originalFrameStart = rowFrame.getPaddingStart();
         this.originalFrameTop = rowFrame.getPaddingTop();
@@ -431,6 +448,9 @@ final class WeChatComposer extends Drawable {
 
         float f = row.getResources().getDisplayMetrics().density;
         this.density = f;
+        voiceInk.setStyle(Paint.Style.STROKE);
+        voiceInk.setStrokeCap(Paint.Cap.ROUND);
+        voiceInk.setStrokeWidth(1.55f * f);
         this.plusDrawable = new PlusIconDrawable(f);
         this.panelCardDrawable = new PanelCardDrawable();
         this.glassRenderer = new LiquifyGlassRenderer(f);
@@ -471,22 +491,6 @@ final class WeChatComposer extends Drawable {
         return null;
     }
 
-    private static ViewGroup findScrollableList(View root) {
-        if (root instanceof AbsListView) return (ViewGroup) root;
-        String name = root.getClass().getName();
-        if (root instanceof ViewGroup && (name.contains("RecyclerView") || "bp0".equals(entryName(root)))) {
-            return (ViewGroup) root;
-        }
-        if (root instanceof ViewGroup) {
-            ViewGroup g = (ViewGroup) root;
-            for (int i = 0; i < g.getChildCount(); i++) {
-                ViewGroup found = findScrollableList(g.getChildAt(i));
-                if (found != null) return found;
-            }
-        }
-        return null;
-    }
-
     static void installTouchHook() {
         if (touchHookInstalled) return;
         touchHookInstalled = true;
@@ -517,7 +521,7 @@ final class WeChatComposer extends Drawable {
             this.row.getLocationOnScreen(this.touchRowLoc);
             float x = event.getRawX() - this.touchRowLoc[0];
             float y = event.getRawY() - this.touchRowLoc[1];
-            float slop = 4.0f * this.density;
+            float slop = GAP_DP * 0.5f * this.density;
 
             GlassButtonInteraction targetFx = null;
             RectF targetRect = null;
@@ -547,6 +551,16 @@ final class WeChatComposer extends Drawable {
             this.activeTouchRect = targetRect;
             if (targetFx != null) {
                 targetFx.onMotionEvent(event, targetRect, this.row);
+                if (targetFx == toggleFx && toggle.isEnabled()) {
+                    // Start the full glass transition on DOWN. Leave click, focus,
+                    // input mode and the recording button to WeChat.
+                    togglePreview = true;
+                    confirmDeadlineMs = 0L;
+                    morph.target(!morph.targetsVoice());
+                    morph.advance(.024f);
+                }
+                applyGeometry(false);
+                row.invalidate();
                 scheduleAnimFrame();
             }
             return;
@@ -554,6 +568,17 @@ final class WeChatComposer extends Drawable {
         if (this.activeTouchFx != null) {
             this.activeTouchFx.onMotionEvent(event, this.activeTouchRect, this.row);
             scheduleAnimFrame();
+            if (activeTouchFx == toggleFx && togglePreview) {
+                boolean outside = !hitSlop(toggleRect, event.getRawX() - touchRowLoc[0],
+                        event.getRawY() - touchRowLoc[1], 8f * density);
+                if (action == MotionEvent.ACTION_CANCEL || outside) {
+                    setVoiceMode(voiceMode);
+                } else if (action == MotionEvent.ACTION_UP) {
+                    // WeChat crossfades the two native views for hundreds of ms.
+                    // Only use a timeout to undo an unaccepted click, never to start it.
+                    confirmDeadlineMs = SystemClock.uptimeMillis() + 520L;
+                }
+            }
             if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
                 this.activeTouchFx = null;
                 this.activeTouchRect = null;
@@ -569,6 +594,15 @@ final class WeChatComposer extends Drawable {
 
     private void attachInteractions() {
         ACTIVE_BY_FOOTER.put(this.footer, this);
+        emojiImageAlpha = emoji.getImageAlpha();
+        for (View view : new View[]{toggle, emoji, add, record, field, sendButton, expandBtn}) {
+            if (view != null) transforms.put(view, new float[]{
+                    view.getTranslationX(), view.getTranslationY(), view.getScaleX(), view.getScaleY()});
+        }
+        if (micFade != null) micAlpha = micFade.getAlpha();
+        if (speechFade != null) speechAlpha = speechFade.getAlpha();
+        rowStart = row.getPaddingStart();
+        rowEnd = row.getPaddingEnd();
         if (this.touchDelegate == null) {
             this.originalTouchDelegate = this.row.getTouchDelegate();
             this.touchDelegate = new GlassButtonInteraction.MultiTouchDelegate(this.row, this.originalTouchDelegate);
@@ -577,6 +611,10 @@ final class WeChatComposer extends Drawable {
     }
 
     private void detachInteractions() {
+        togglePreview = false;
+        confirmDeadlineMs = 0L;
+        emoji.setImageAlpha(emojiImageAlpha);
+        restoreEmojiClip();
         ACTIVE_BY_FOOTER.remove(this.footer);
         this.activeTouchFx = null;
         this.activeTouchRect = null;
@@ -593,17 +631,23 @@ final class WeChatComposer extends Drawable {
         this.sendFx.reset();
         this.recordFx.reset();
         this.expandFx.reset();
-        resetViewScale(this.toggle);
-        resetViewScale(this.emoji);
-        resetViewScale(this.add);
-        resetViewScale(this.record);
-        if (this.sendButton != null) resetViewScale(this.sendButton);
-        if (this.expandBtn != null) resetViewScale(this.expandBtn);
+        transforms.forEach((view, original) -> {
+            view.setTranslationX(original[0]);
+            view.setTranslationY(original[1]);
+            view.setScaleX(original[2]);
+            view.setScaleY(original[3]);
+        });
+        transforms.clear();
+        clearedSurfaces.forEach((view, background) -> {
+            if (view.getBackground() == null) replaceBackground(view, background);
+        });
+        clearedSurfaces.clear();
     }
 
-    private static void resetViewScale(View v) {
-        if (v.getScaleX() != 1.0f) v.setScaleX(1.0f);
-        if (v.getScaleY() != 1.0f) v.setScaleY(1.0f);
+    private void clearSurface(View view) {
+        if (view.getBackground() == null) return;
+        clearedSurfaces.putIfAbsent(view, view.getBackground());
+        replaceBackground(view, null);
     }
 
     private void scheduleAnimFrame() {
@@ -633,8 +677,18 @@ final class WeChatComposer extends Drawable {
         this.lastAnimNs = now;
 
         boolean running = false;
-        running |= this.voiceSpring.update(dt);
-        this.voiceProgress = this.voiceSpring.value();
+        if (confirmDeadlineMs != 0L) {
+            boolean recording = record.getVisibility() == View.VISIBLE;
+            boolean resolved = recording != (field.getVisibility() == View.VISIBLE);
+            if (resolved && recording == morph.targetsVoice()) {
+                setVoiceMode(recording);
+            } else if (SystemClock.uptimeMillis() >= confirmDeadlineMs) {
+                setVoiceMode(resolved ? recording : voiceMode);
+            } else {
+                running = true;
+            }
+        }
+        running |= morph.advance(dt);
 
         running |= this.toggleFx.step(dt);
         running |= this.emojiFx.step(dt);
@@ -661,7 +715,7 @@ final class WeChatComposer extends Drawable {
                 restore();
                 return;
             }
-            if (recordVisible == fieldVisible) {
+            if (!this.styled && recordVisible == fieldVisible) {
                 return;
             }
             if (!this.styled) {
@@ -675,6 +729,7 @@ final class WeChatComposer extends Drawable {
                 this.originalMicOverlayBg = this.micOverlay != null ? this.micOverlay.getBackground() : null;
                 this.originalMicFadeBg = this.micFade != null ? this.micFade.getBackground() : null;
                 this.originalRecord = this.record.getBackground();
+                recordStartPadding = record.getPaddingStart();
                 this.originalPanelBg = this.panel.getBackground();
                 if (this.sendButton != null) {
                     this.originalSendBg = this.sendButton.getBackground();
@@ -730,27 +785,17 @@ final class WeChatComposer extends Drawable {
                     }
                     this.marginsCaptured = true;
                 }
-                if (this.chatList != null && !this.listStateCaptured) {
-                    this.originalListPadBottom = this.chatList.getPaddingBottom();
-                    this.originalListClipToPadding = this.chatList.getClipToPadding();
-                    this.listStateCaptured = true;
-                }
-
                 this.voiceMode = recordVisible;
-                this.voiceProgress = recordVisible ? 1.0f : 0.0f;
-                this.voiceSpring.snapTo(this.voiceProgress);
+                morph.reset(recordVisible);
                 this.styled = true;
                 attachInteractions();
-            } else if (this.voiceMode != recordVisible) {
-                this.voiceMode = recordVisible;
-                this.voiceSpring.animateTo(recordVisible ? 1.0f : 0.0f);
-                scheduleAnimFrame();
+            } else if (recordVisible != fieldVisible && this.voiceMode != recordVisible) {
+                setVoiceMode(recordVisible);
             }
 
             setFrameInsets(0, 0);
             updateSurfaces();
             applyGeometry(true);
-            extendChatContent();
             this.row.invalidate();
             if (hasVisiblePanelContent()) {
                 this.backing.invalidate();
@@ -758,9 +803,21 @@ final class WeChatComposer extends Drawable {
         }
     }
 
+    private void setVoiceMode(boolean recording) {
+        togglePreview = false;
+        confirmDeadlineMs = 0L;
+        voiceMode = recording;
+        morph.target(recording);
+        scheduleAnimFrame();
+    }
+
     private void onPreDrawFrame() {
         updateSurfaces();
-        extendChatContent();
+        extendBackdrop();
+        boolean recording = record.getVisibility() == View.VISIBLE;
+        if (recording != (field.getVisibility() == View.VISIBLE) && recording != voiceMode) {
+            setVoiceMode(recording);
+        }
         applyGeometry(false);
         if (backdropStale()) {
             recordBackdrop();
@@ -801,6 +858,11 @@ final class WeChatComposer extends Drawable {
         unclip(this.backing);
         unclip(this.footerContent);
         unclip(this.footer);
+        // The footer itself starts at the cut line. Its parent owns that clip.
+        if (chatScrollLayout != null && chatScrollLayout.getClipChildren()) {
+            if (!clippedChildren.contains(chatScrollLayout)) clippedChildren.add(chatScrollLayout);
+            chatScrollLayout.setClipChildren(false);
+        }
         unclipUpTo(this.toggle, this.row);
         unclipUpTo(this.emoji, this.row);
         unclipUpTo(this.add, this.row);
@@ -827,7 +889,7 @@ final class WeChatComposer extends Drawable {
         boolean dark = isNight();
         this.plusDrawable.setDark(dark || this.rowAverageLuminance <= 0.35f);
 
-        float outer = OUTER_MARGIN_DP * this.density;
+        float outer = Math.min(OUTER_MARGIN_DP * this.density, w * 0.052f);
         float gap = GAP_DP * this.density;
         float radius = circleD * 0.5f;
 
@@ -866,15 +928,13 @@ final class WeChatComposer extends Drawable {
             this.sendRect.setEmpty();
         }
 
-        float emojiTextCenter = rightBoundary - Math.round(21.0f * this.density);
-        float emojiVoiceCenter = rightBoundary - radius;
-        float emojiTargetCenter = emojiTextCenter + (emojiVoiceCenter - emojiTextCenter) * this.voiceProgress;
+        float emojiTargetCenter = rightBoundary - radius;
         this.emojiRect.set(emojiTargetCenter - radius, circleTop, emojiTargetCenter + radius, circleBottom);
 
-        float pillRightInText = rightBoundary;
-        float pillRightInVoice = rightBoundary - circleD - gap;
-        float pillRight = pillRightInText + (pillRightInVoice - pillRightInText) * this.voiceProgress;
-        float pillTop = circleTop;
+        // Animate the glass without relaying out the native controls or moving hit boxes.
+        float pillRight = rightBoundary - (circleD + gap) * morph.contraction();
+        float lift = morph.liftDp() * density;
+        float pillTop = circleTop - lift;
         float pillBottom = circleBottom;
         View activeCenter = this.voiceMode ? this.record : this.field;
         boolean multiline = !this.voiceMode && isMultilineEditor();
@@ -882,13 +942,19 @@ final class WeChatComposer extends Drawable {
                 && ViewGeom.drawingPositionIn(activeCenter, this.row, this.origin)) {
             float natTop = this.origin[1] - activeCenter.getTranslationY();
             float natBot = natTop + activeCenter.getHeight();
-            pillTop = Math.min(circleTop, natTop - 2.0f * this.density);
+            pillTop = Math.min(pillTop, natTop - 2.0f * this.density);
             pillBottom = Math.max(circleBottom, natBot + 2.0f * this.density);
         }
-        this.pillRect.set(pillLeft, pillTop, Math.max(pillLeft + circleD, pillRight), pillBottom);
+        this.pillRect.set(pillLeft - morph.leftPullDp() * density, pillTop,
+                Math.max(pillLeft + circleD, pillRight), pillBottom);
 
         // Apply interactive gel-flex lean/scale to each view + register full visual hit rects.
         this.toggleFx.computeTransform(this.toggleRect, this.density, this.txToggleRect, this.txVec, this.litToggle);
+        float swell = morph.toggleScale();
+        txToggleRect.inset((1f - swell) * txToggleRect.width() * .5f,
+                (1f - swell) * txToggleRect.height() * .5f);
+        txVec[2] *= swell;
+        txVec[3] *= swell;
         applyViewTransform(this.toggle, leftCenter, circleCenterY, this.txVec);
 
         if (addVisible) {
@@ -921,14 +987,12 @@ final class WeChatComposer extends Drawable {
                 this.sendButton.setBackground(sendBg);
                 this.sendStyled = true;
             }
-            this.sendFx.computeTransform(this.sendRect, this.density, this.txSendRect, this.txVec, null);
+            this.sendFx.computeTransform(this.sendRect, this.density, this.txSendRect, this.txVec, this.litSend);
             applyViewTransformRightAligned(this.sendButton, rightEdge, circleCenterY, this.txVec);
         }
 
         if (this.expandBtn != null && this.expandBtn.isShown()) {
-            if (this.expandBtn.getBackground() != null) {
-                this.expandBtn.setBackground(null);
-            }
+            clearSurface(this.expandBtn);
             if (ViewGeom.drawingPositionIn(this.expandBtn, this.row, this.origin)) {
                 float ey = (this.origin[1] - this.expandBtn.getTranslationY()) + this.expandBtn.getHeight() * 0.5f;
                 float er = Math.max(16.0f * this.density,
@@ -942,11 +1006,34 @@ final class WeChatComposer extends Drawable {
         }
 
         this.emojiFx.computeTransform(this.emojiRect, this.density, this.txEmojiRect, this.txVec, this.litEmoji);
-        applyViewTransform(this.emoji, emojiTargetCenter, circleCenterY, this.txVec);
+        float bubble = emojiFx.isActive() ? 1f : morph.emojiScale();
+        float bubbleRise = lift * .43f;
+        txEmojiRect.inset(txEmojiRect.width() * .5f * (1f - bubble),
+                txEmojiRect.height() * .5f * (1f - bubble));
+        txEmojiRect.offset(0f, -bubbleRise);
+        int imageAlpha = Math.round(emojiImageAlpha * morph.iconOpacity());
+        if (emoji.getImageAlpha() != imageAlpha) emoji.setImageAlpha(imageAlpha);
+        float iconScale = morph.iconScale();
+        txVec[2] *= iconScale;
+        txVec[3] *= iconScale;
+        float slide = morph.iconOffsetDp() * density;
+        applyViewTransform(emoji, emojiTargetCenter + slide, circleCenterY - bubbleRise, txVec);
+        if (slide > 0f && !emojiFx.isActive() && emoji.getWidth() > 0) {
+            // Reveal the returning glyph from inside the moving capsule's right rim.
+            if (!revealingEmoji) originalEmojiClip = emoji.getClipBounds();
+            revealingEmoji = true;
+            float localRight = (pillRect.right - emojiTargetCenter - slide - density) / txVec[2];
+            int edge = Math.round(emoji.getWidth() * .5f + localRight);
+            emojiReveal.set(0, 0, Math.max(0, Math.min(edge, emoji.getWidth())), emoji.getHeight());
+            if (originalEmojiClip != null && !emojiReveal.intersect(originalEmojiClip)) emojiReveal.setEmpty();
+            emoji.setClipBounds(emojiReveal);
+        } else {
+            restoreEmojiClip();
+        }
 
-        if (this.voiceMode) {
+        if (record.getVisibility() == View.VISIBLE) {
             this.recordFx.computeTransform(this.pillRect, this.density, this.txPillRect, this.txVec, this.litPill);
-            applyRecordTransform(circleCenterY, this.txVec);
+            applyRecordTransform(circleCenterY - lift * .5f, this.txVec);
         } else {
             this.txPillRect.set(this.pillRect);
             this.litPill[0] = this.pillRect.centerX();
@@ -963,7 +1050,7 @@ final class WeChatComposer extends Drawable {
                 }
             } else {
                 float nativeFieldCenterY = (this.origin[1] - this.field.getTranslationY()) + this.field.getHeight() * 0.5f;
-                float dy = circleCenterY - nativeFieldCenterY;
+                float dy = circleCenterY - lift * .5f - nativeFieldCenterY;
                 if (Math.abs(this.field.getTranslationY() - dy) > 0.4f) {
                     this.field.setTranslationY(dy);
                 }
@@ -978,7 +1065,7 @@ final class WeChatComposer extends Drawable {
                 float uusRight = uusLeft + uus.getWidth();
                 int desiredFieldLeft = Math.max(0, Math.round((pillLeft + 8.0f * this.density) - uusLeft));
                 // Keep field clear of emoji hit-rect so taps on emoji never fall into field.
-                int desiredFieldRight = Math.max(0, Math.round(uusRight - (emojiTextCenter - radius - 2.0f * this.density)));
+                int desiredFieldRight = Math.max(0, Math.round(uusRight - (emojiTargetCenter - radius - 2.0f * this.density)));
                 if (this.field.getLayoutParams() instanceof ViewGroup.MarginLayoutParams) {
                     ViewGroup.MarginLayoutParams lp = (ViewGroup.MarginLayoutParams) this.field.getLayoutParams();
                     if (lp.leftMargin != desiredFieldLeft || lp.rightMargin != desiredFieldRight) {
@@ -990,6 +1077,13 @@ final class WeChatComposer extends Drawable {
                 float voicePillRight = rightBoundary - circleD - gap;
                 int desiredRecLeft = Math.max(0, Math.round(pillLeft - uusLeft));
                 int desiredRecRight = Math.max(0, Math.round(uusRight - voicePillRight));
+                if (record.getVisibility() == View.VISIBLE) {
+                    int space = Math.round(18f * density);
+                    float labelWidth = android.text.Layout.getDesiredWidth(record.getText(), record.getPaint());
+                    boolean fits = labelWidth + space + recordStartPadding + record.getPaddingEnd()
+                            + 16f * density <= voicePillRight - pillLeft;
+                    setWaveSpace(fits && record.getLayoutDirection() == View.LAYOUT_DIRECTION_LTR ? space : 0);
+                }
                 if (this.record.getLayoutParams() instanceof ViewGroup.MarginLayoutParams) {
                     ViewGroup.MarginLayoutParams lp = (ViewGroup.MarginLayoutParams) this.record.getLayoutParams();
                     if (lp.leftMargin != desiredRecLeft || lp.rightMargin != desiredRecRight) {
@@ -1017,7 +1111,7 @@ final class WeChatComposer extends Drawable {
 
         // Update multi-target TouchDelegate so the full 44dp visual circles respond everywhere.
         if (this.touchDelegate != null) {
-            float hitPad = 4.0f * this.density;
+            float hitPad = gap * 0.5f;
             this.touchDelegate.setTarget(this.toggle, this.toggleRect, hitPad);
             this.touchDelegate.setTarget(this.emoji, this.emojiRect, hitPad);
             if (addVisible) {
@@ -1031,6 +1125,13 @@ final class WeChatComposer extends Drawable {
                 this.touchDelegate.clearTarget(this.expandBtn);
             }
         }
+    }
+
+    private void restoreEmojiClip() {
+        if (!revealingEmoji) return;
+        emoji.setClipBounds(originalEmojiClip);
+        originalEmojiClip = null;
+        revealingEmoji = false;
     }
 
     private boolean isMultilineEditor() {
@@ -1067,6 +1168,29 @@ final class WeChatComposer extends Drawable {
         }
     }
 
+    private void setWaveSpace(int space) {
+        if (waveSpace == space) return;
+        waveSpace = space;
+        record.setPaddingRelative(recordStartPadding + space, record.getPaddingTop(),
+                record.getPaddingEnd(), record.getPaddingBottom());
+    }
+
+    // Draw beside the native label, leaving the long-press target and text intact.
+    private void drawVoiceWaves(Canvas canvas) {
+        android.text.Layout layout = record.getLayout();
+        if (record.getVisibility() != View.VISIBLE || waveSpace == 0 || layout == null || layout.getLineCount() != 1
+                || !ViewGeom.drawingPositionIn(record, row, origin)) return;
+        float cx = origin[0] + record.getCompoundPaddingLeft() + layout.getLineLeft(0) - waveSpace;
+        float cy = origin[1] + record.getHeight() * .5f;
+        if (cx < txPillRect.left + 5f * density) return;
+        voiceInk.setColor(record.getCurrentTextColor());
+        voiceInk.setAlpha(Math.round(voiceInk.getAlpha() * record.getAlpha()));
+        for (int i = 0; i < 3; i++) {
+            float r = (3f + 3.6f * i) * density;
+            canvas.drawArc(cx - r, cy - r, cx + r, cy + r, -42f, 84f, false, voiceInk);
+        }
+    }
+
     private void applyRecordTransform(float targetCenterY, float[] tx) {
         if (ViewGeom.drawingPositionIn(this.record, this.row, this.origin)) {
             float nativeCenterY = (this.origin[1] - this.record.getTranslationY()) + this.record.getHeight() * 0.5f;
@@ -1080,15 +1204,21 @@ final class WeChatComposer extends Drawable {
         }
     }
 
-    private static void unclip(View view) {
+    private void unclip(View view) {
         if (view instanceof ViewGroup) {
             ViewGroup vg = (ViewGroup) view;
-            if (vg.getClipChildren()) vg.setClipChildren(false);
-            if (vg.getClipToPadding()) vg.setClipToPadding(false);
+            if (vg.getClipChildren()) {
+                if (!clippedChildren.contains(vg)) clippedChildren.add(vg);
+                vg.setClipChildren(false);
+            }
+            if (vg.getClipToPadding()) {
+                if (!clippedPadding.contains(vg)) clippedPadding.add(vg);
+                vg.setClipToPadding(false);
+            }
         }
     }
 
-    private static void unclipUpTo(View view, View stopAt) {
+    private void unclipUpTo(View view, View stopAt) {
         ViewParent p = view.getParent();
         while (p instanceof ViewGroup) {
             unclip((ViewGroup) p);
@@ -1097,63 +1227,55 @@ final class WeChatComposer extends Drawable {
         }
     }
 
-    private void extendChatContent() {
-        if (this.chatScrollLayout == null || this.chatContent == null) return;
-        int scrollW = this.chatScrollLayout.getWidth();
-        int scrollH = this.chatScrollLayout.getHeight();
-        if (scrollW <= 0 || scrollH <= 0) return;
-
-        boolean panelOpen = hasVisiblePanelContent();
-        int naturalBottom = Math.min(scrollH, this.footer.getTop());
-        int scrollY = this.chatScrollLayout.getScrollY();
-        int targetBottom = panelOpen
-                ? Math.max(scrollH, Math.min(this.footer.getBottom(), scrollY + scrollH))
-                : scrollH;
-        int targetH = Math.max(0, targetBottom - this.chatContent.getTop());
-
-        if (this.chatContent.getWidth() != scrollW || this.chatContent.getHeight() != targetH) {
-            this.chatContent.measure(
-                    View.MeasureSpec.makeMeasureSpec(scrollW, View.MeasureSpec.EXACTLY),
-                    View.MeasureSpec.makeMeasureSpec(targetH, View.MeasureSpec.EXACTLY));
-            this.chatContent.layout(this.chatContent.getLeft(), this.chatContent.getTop(),
-                    this.chatContent.getLeft() + scrollW, this.chatContent.getTop() + targetH);
+    // Leave the footer, message list and IME viewport at their native sizes.
+    // Only the wallpaper needs more height. Let already laid-out messages scroll
+    // past the footer edge without changing where the last message comes to rest.
+    private void extendBackdrop() {
+        if (chatContent == null || chatScrollLayout == null) return;
+        if (messageList != null) {
+            unclipUpTo(messageList, chatContent);
+            unclip(messageList);
+        } else {
+            unclip(chatContent);
         }
-
-        // Extend the wallpaper holder (bk_ / bka) to fill behind composer & floating panel card.
-        resizeChildExact(this.chatWallpaperHolder, scrollW, targetH);
-        resizeChildExact(this.chatWallpaperView, scrollW, targetH);
-
-        if (this.chatListContainer != null) {
-            int listH = panelOpen
-                    ? Math.max(0, naturalBottom - this.chatContent.getTop())
-                    : targetH;
-            resizeChildExact(this.chatListContainer, scrollW, listH);
-        }
-
-        int overlap = panelOpen ? 0 : Math.max(0, targetBottom - naturalBottom);
-        if (this.chatList != null && this.listStateCaptured) {
-            int desiredPad = this.originalListPadBottom + overlap;
-            if (this.chatList.getClipToPadding()) {
-                this.chatList.setClipToPadding(false);
-            }
-            if (this.chatList.getPaddingBottom() != desiredPad) {
-                this.chatList.setPaddingRelative(
-                        this.chatList.getPaddingStart(),
-                        this.chatList.getPaddingTop(),
-                        this.chatList.getPaddingEnd(),
-                        desiredPad);
-            }
+        View holder = chatWallpaperHolder;
+        if (holder == null || holder.getParent() != chatContent || holder.getHeight() <= 0
+                || holder.getWidth() <= 0 || holder.getVisibility() != View.VISIBLE) return;
+        int bottom = Math.min(footer.getBottom(), chatScrollLayout.getHeight() + chatScrollLayout.getScrollY());
+        int target = bottom - chatContent.getTop() - holder.getTop();
+        if (!wallpaperResized || holder.getHeight() != extendedHeight) wallpaperHeight = holder.getHeight();
+        target = Math.max(target, wallpaperHeight);
+        if (holder.getHeight() != target) {
+            sizeWallpaper(holder, target);
+            extendedHeight = target;
+            wallpaperResized = true;
         }
     }
 
-    private static void resizeChildExact(View child, int w, int h) {
-        if (child == null || w <= 0 || h <= 0) return;
-        if (child.getWidth() != w || child.getHeight() != h) {
-            child.measure(
-                    View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY),
-                    View.MeasureSpec.makeMeasureSpec(h, View.MeasureSpec.EXACTLY));
-            child.layout(child.getLeft(), child.getTop(), child.getLeft() + w, child.getTop() + h);
+    private static void sizeWallpaper(View holder, int height) {
+        int width = holder.getWidth();
+        holder.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY));
+        holder.layout(holder.getLeft(), holder.getTop(), holder.getLeft() + width, holder.getTop() + height);
+    }
+
+    private void drawFooterBackdrop(Canvas canvas, int[] originInWindow) {
+        // The fallback color is used only inside the offscreen optical sample.
+        canvas.drawColor(isNight() ? 0xFF111111 : 0xFFEDEDED);
+        if (chatBackgroundRoot != null && chatBackgroundRoot.getBackground() != null) {
+            chatBackgroundRoot.getLocationInWindow(probeLoc);
+            int save = canvas.save();
+            canvas.translate(probeLoc[0] - originInWindow[0], probeLoc[1] - originInWindow[1]);
+            chatBackgroundRoot.getBackground().draw(canvas);
+            canvas.restoreToCount(save);
         }
+        View source = canvas.isHardwareAccelerated() ? chatContent : chatWallpaperHolder;
+        if (source == null || !source.isShown()) return;
+        source.getLocationInWindow(probeLoc);
+        int save = canvas.save();
+        canvas.translate(probeLoc[0] - originInWindow[0], probeLoc[1] - originInWindow[1]);
+        source.draw(canvas);
+        canvas.restoreToCount(save);
     }
 
     private void updateSurfaces() {
@@ -1227,9 +1349,7 @@ final class WeChatComposer extends Drawable {
             ViewGroup fs = (ViewGroup) this.fieldSurface;
             for (int i = 0; i < fs.getChildCount(); i++) {
                 View c = fs.getChildAt(i);
-                if (c != this.editor && c.getBackground() != null) {
-                    c.setBackground(null);
-                }
+                if (c != this.editor) clearSurface(c);
             }
         }
         if (this.record.getBackground() != this.recordRipple) {
@@ -1277,6 +1397,8 @@ final class WeChatComposer extends Drawable {
             }
         }
         // Flush on left, right, and bottom edges; keep only the top gap below the chat bar.
+        boolean outlineChanged = panelCardRectInPanel.width() != pw
+                || panelCardRectInPanel.height() != visiblePanelH;
         this.panelCardRectInPanel.set(0.0f, 0.0f, pw, visiblePanelH);
 
         if (ViewGeom.drawingPositionIn(this.panel, this.backing, this.origin)) {
@@ -1316,7 +1438,7 @@ final class WeChatComposer extends Drawable {
             });
             this.panel.setClipToOutline(true);
             this.panelClipped = true;
-        } else {
+        } else if (outlineChanged) {
             this.panel.invalidateOutline();
         }
     }
@@ -1380,10 +1502,10 @@ final class WeChatComposer extends Drawable {
                     idx = this.adaptedPanelLabels.size() - 1;
                 }
                 if (this.panelAverageLuminance <= 0.5f) {
-                    tv.setTextColor(0xEBFFFFFF);
+                    if (tv.getCurrentTextColor() != 0xEBFFFFFF) tv.setTextColor(0xEBFFFFFF);
                 } else {
                     ColorStateList orig = this.originalPanelLabelColors.get(idx);
-                    if (orig != null) tv.setTextColor(orig);
+                    if (orig != null && tv.getTextColors() != orig) tv.setTextColor(orig);
                 }
             }
             return;
@@ -1458,18 +1580,19 @@ final class WeChatComposer extends Drawable {
         if (!this.styled) return;
         cancelAnimFrame();
         detachInteractions();
+        setWaveSpace(0);
 
         if (this.row.getBackground() == this) {
             replaceBackground(this.row, this.originalRow);
         }
-        this.row.setPaddingRelative(0, this.originalRowPadTop, 0, this.originalRowPadBottom);
+        this.row.setPaddingRelative(rowStart, this.originalRowPadTop, rowEnd, this.originalRowPadBottom);
         this.row.setMinimumHeight(this.originalRowMinHeight);
         this.rowFrame.setPaddingRelative(this.originalFrameStart, this.originalFrameTop, this.originalFrameEnd, this.originalFrameBottom);
 
         if (this.rowFrame.getBackground() == null && this.originalFrame != null) {
             replaceBackground(this.rowFrame, this.originalFrame);
         }
-        if ((this.backing.getBackground() == null || this.backing.getBackground() == this.panelCardDrawable) && this.originalBacking != null) {
+        if (this.backing.getBackground() == null || this.backing.getBackground() == this.panelCardDrawable) {
             replaceBackground(this.backing, this.originalBacking);
         }
         if (this.footerContent != null && this.footerContent.getBackground() == null && this.originalFooterContent != null) {
@@ -1503,10 +1626,10 @@ final class WeChatComposer extends Drawable {
             if (this.micFade.getBackground() == null && this.originalMicFadeBg != null) {
                 replaceBackground(this.micFade, this.originalMicFadeBg);
             }
-            this.micFade.setAlpha(1.0f);
+            this.micFade.setAlpha(micAlpha);
         }
         if (this.speechFade != null) {
-            this.speechFade.setAlpha(1.0f);
+            this.speechFade.setAlpha(speechAlpha);
         }
         if (this.sendButton != null && this.sendStyled) {
             replaceBackground(this.sendButton, this.originalSendBg);
@@ -1527,31 +1650,14 @@ final class WeChatComposer extends Drawable {
                     this.originalEditorPadEnd, this.originalEditorPadBottom);
             this.editorStateCaptured = false;
         }
-        if (this.expandBtn != null) {
-            this.expandBtn.setTranslationX(0.0f);
-            this.expandBtn.setTranslationY(0.0f);
-        }
         if (this.record.getBackground() == this.recordRipple) {
             replaceBackground(this.record, this.originalRecord);
         }
 
-        this.field.setTranslationY(0.0f);
-        this.record.setTranslationX(0.0f);
-        this.record.setTranslationY(0.0f);
-        this.toggle.setTranslationX(0.0f);
-        this.toggle.setTranslationY(0.0f);
-        this.emoji.setTranslationX(0.0f);
-        this.emoji.setTranslationY(0.0f);
-        this.add.setTranslationX(0.0f);
-        this.add.setTranslationY(0.0f);
-        if (this.sendButton != null) {
-            this.sendButton.setTranslationX(0.0f);
-            this.sendButton.setTranslationY(0.0f);
-        }
         if (this.originalToggleScaleType != null) this.toggle.setScaleType(this.originalToggleScaleType);
         if (this.originalEmojiScaleType != null) this.emoji.setScaleType(this.originalEmojiScaleType);
         if (this.originalAddScaleType != null) this.add.setScaleType(this.originalAddScaleType);
-        if (this.add.getDrawable() == this.plusDrawable && this.originalAddDrawable != null) {
+        if (this.add.getDrawable() == this.plusDrawable) {
             this.add.setImageDrawable(this.originalAddDrawable);
         }
         if (this.marginsCaptured) {
@@ -1568,22 +1674,17 @@ final class WeChatComposer extends Drawable {
                 this.record.setLayoutParams(lp);
             }
         }
-        if (this.chatList != null && this.listStateCaptured) {
-            this.chatList.setClipToPadding(this.originalListClipToPadding);
-            this.chatList.setPaddingRelative(
-                    this.chatList.getPaddingStart(),
-                    this.chatList.getPaddingTop(),
-                    this.chatList.getPaddingEnd(),
-                    this.originalListPadBottom);
+        marginsCaptured = false;
+        if (wallpaperResized && chatWallpaperHolder.getHeight() == extendedHeight) {
+            sizeWallpaper(chatWallpaperHolder, wallpaperHeight);
         }
-        if (this.chatContent != null && this.chatScrollLayout != null) {
-            int naturalH = Math.max(0, this.footer.getTop() - this.chatContent.getTop());
-            int sw = this.chatScrollLayout.getWidth();
-            resizeChildExact(this.chatContent, sw, naturalH);
-            resizeChildExact(this.chatWallpaperHolder, sw, naturalH);
-            resizeChildExact(this.chatWallpaperView, sw, naturalH);
-            resizeChildExact(this.chatListContainer, sw, naturalH);
-        }
+        wallpaperResized = false;
+        for (ViewGroup group : clippedChildren) group.setClipChildren(true);
+        for (ViewGroup group : clippedPadding) group.setClipToPadding(true);
+        clippedChildren.clear();
+        clippedPadding.clear();
+        this.backdropRecorded = false;
+        if (Build.VERSION.SDK_INT >= 31 && backdropNode != null) backdropNode.discardDisplayList();
         this.styled = false;
     }
 
@@ -1623,9 +1724,9 @@ final class WeChatComposer extends Drawable {
         if (this.probeLoc[0] != this.lastRowScreenLoc[0] || this.probeLoc[1] != this.lastRowScreenLoc[1]) {
             return true;
         }
-        if (this.chatContent != null && this.chatContent.isDirty()) return true;
-        if (this.chatList != null && this.chatList.isDirty()) return true;
-        return false;
+        return (chatContent != null && chatContent.isDirty())
+                || (messageList != null && messageList.isDirty())
+                || (chatWallpaperHolder != null && chatWallpaperHolder.isDirty());
     }
 
     private void recordBackdrop() {
@@ -1650,25 +1751,8 @@ final class WeChatComposer extends Drawable {
         this.backdropNode.setPosition(0, 0, totalW, totalH);
         RecordingCanvas rc = this.backdropNode.beginRecording(totalW, totalH);
         try {
-            boolean night = isNight();
-            rc.drawColor(night ? 0xFF111111 : 0xFFEDEDED);
             rc.translate(pad, pad);
-            if (this.chatBackgroundRoot != null && this.chatBackgroundRoot.getBackground() != null) {
-                int[] loc = new int[2];
-                this.chatBackgroundRoot.getLocationInWindow(loc);
-                int save = rc.save();
-                rc.translate(loc[0] - this.rowScreenLoc[0], loc[1] - this.rowScreenLoc[1]);
-                this.chatBackgroundRoot.getBackground().draw(rc);
-                rc.restoreToCount(save);
-            }
-            if (this.chatContent != null && this.chatContent.isShown()) {
-                int[] loc = new int[2];
-                this.chatContent.getLocationInWindow(loc);
-                int save = rc.save();
-                rc.translate(loc[0] - this.rowScreenLoc[0], loc[1] - this.rowScreenLoc[1]);
-                this.chatContent.draw(rc);
-                rc.restoreToCount(save);
-            }
+            drawFooterBackdrop(rc, rowScreenLoc);
             this.backdropRecorded = true;
             this.glassRenderer.markBackdropDirty();
         } catch (Throwable th) {
@@ -1678,8 +1762,12 @@ final class WeChatComposer extends Drawable {
             this.backdropNode.endRecording();
         }
 
+        boolean previousDark = rowAverageLuminance <= .35f;
         this.rowAverageLuminance = sampleRegionLuminance(this.row);
-        adaptRowForegroundContrast();
+        if (!foregroundApplied || previousDark != (rowAverageLuminance <= .35f)) {
+            adaptRowForegroundContrast();
+            foregroundApplied = true;
+        }
 
         if (panelOpen && this.panel.getWidth() > 0 && this.panel.getHeight() > 0) {
             this.panelAverageLuminance = sampleRegionLuminance(this.panel);
@@ -1694,28 +1782,9 @@ final class WeChatComposer extends Drawable {
 
         int[] regionLoc = new int[2];
         regionView.getLocationInWindow(regionLoc);
-        boolean night = isNight();
-
         int save = this.panelLumCanvas.save();
-        this.panelLumCanvas.drawColor(night ? 0xFF111111 : 0xFFEDEDED);
         this.panelLumCanvas.scale((float) LUMINANCE_GRID / rw, (float) LUMINANCE_GRID / rh);
-
-        if (this.chatBackgroundRoot != null && this.chatBackgroundRoot.getBackground() != null) {
-            int[] loc = new int[2];
-            this.chatBackgroundRoot.getLocationInWindow(loc);
-            int s2 = this.panelLumCanvas.save();
-            this.panelLumCanvas.translate(loc[0] - regionLoc[0], loc[1] - regionLoc[1]);
-            this.chatBackgroundRoot.getBackground().draw(this.panelLumCanvas);
-            this.panelLumCanvas.restoreToCount(s2);
-        }
-        if (this.chatContent != null && this.chatContent.isShown()) {
-            int[] loc = new int[2];
-            this.chatContent.getLocationInWindow(loc);
-            int s2 = this.panelLumCanvas.save();
-            this.panelLumCanvas.translate(loc[0] - regionLoc[0], loc[1] - regionLoc[1]);
-            this.chatContent.draw(this.panelLumCanvas);
-            this.panelLumCanvas.restoreToCount(s2);
-        }
+        drawFooterBackdrop(panelLumCanvas, regionLoc);
         this.panelLumCanvas.restoreToCount(save);
 
         this.panelLumBitmap.getPixels(this.panelLumPixels, 0, LUMINANCE_GRID, 0, 0, LUMINANCE_GRID, LUMINANCE_GRID);
@@ -1791,6 +1860,7 @@ final class WeChatComposer extends Drawable {
         this.originalFieldIconTints.clear();
         this.originalFieldIconFilters.clear();
         this.rowForegroundCaptured = false;
+        foregroundApplied = false;
     }
 
     private static void collectImageViews(View view, List<ImageView> outViews,
@@ -1822,80 +1892,31 @@ final class WeChatComposer extends Drawable {
 
         // Recompute transformed rects in case an interaction animated without layout change.
         float radius = Math.round(CIRCLE_DIAMETER_DP * this.density) * 0.5f;
-        boolean dark = isNight();
         RenderNode rawBackdrop = (this.backdropSupported && this.backdropRecorded) ? this.backdropNode : null;
 
-        if (!this.voiceMode) {
-            this.txPillRect.set(this.pillRect);
-            // If emoji inside text pill is pressed, carry its touch light into the pill.
-            if (this.emojiFx.glowAmount() > 0.001f) {
-                this.litPill[0] = this.litEmoji[0];
-                this.litPill[1] = this.litEmoji[1];
-            } else {
-                this.litPill[0] = this.txPillRect.centerX();
-                this.litPill[1] = this.txPillRect.centerY();
-            }
+        glassRenderer.beginButtons(morph.neckDp() * density);
+        addGlass(txPillRect, radius, litPill, recordFx, 0f);
+        if (morph.emojiScale() > .001f || emojiFx.isActive()) {
+            // The embedded emoji can pull its own lobe out of the text field.
+            addGlass(txEmojiRect, txEmojiRect.height() * .5f, litEmoji, emojiFx, 0f);
         }
-
-        // Compute Metaball bridge reach between pill and emoji:
-        // active during voice/text morph AND when dragged close together in voice mode.
-        float pClamped = Math.max(0.0f, Math.min(1.0f, this.voiceProgress));
-        float morphReach = 30.0f * this.density * (float) Math.sin(Math.PI * pClamped);
-        float dragBridge = 0.0f;
-        if (pClamped > 0.85f) {
-            float gapPx = this.txEmojiRect.left - this.txPillRect.right;
-            float triggerGap = 16.0f * this.density;
-            if (gapPx < triggerGap) {
-                dragBridge = 22.0f * this.density * Math.min(1.0f, (triggerGap - gapPx) / triggerGap);
-            }
+        addGlass(txToggleRect, radius * morph.toggleScale(), litToggle, toggleFx, morph.toggleNeckDp() * density);
+        if (!addRect.isEmpty() && add.isShown()) {
+            addGlass(txAddRect, radius, litAdd, addFx, 0f);
+        } else if (!sendRect.isEmpty() && sendButton != null && sendButton.isShown()) {
+            addGlass(txSendRect, radius, litSend, sendFx, 0f);
         }
-        float mergeReach = Math.max(morphReach, dragBridge);
-
-        int slot = 0;
-        if (mergeReach > 0.5f) {
-            float pillGlow = this.voiceMode ? this.recordFx.glowAmount() : this.emojiFx.glowAmount();
-            this.glassRenderer.drawMergedPair(
-                    canvas, slot++, rawBackdrop, this.backdropPad,
-                    this.txPillRect, radius, this.litPill[0], this.litPill[1], pillGlow,
-                    this.txEmojiRect, radius, this.litEmoji[0], this.litEmoji[1], this.emojiFx.glowAmount(),
-                    mergeReach, this.rowAverageLuminance, this.density, dark, 1.0f);
-        } else {
-            float pillGlow = this.voiceMode ? this.recordFx.glowAmount() : this.emojiFx.glowAmount();
-            this.glassRenderer.drawSingle(
-                    canvas, slot++, rawBackdrop, this.backdropPad,
-                    this.txPillRect, radius, this.rowAverageLuminance, this.density, dark, 1.0f,
-                    this.litPill[0], this.litPill[1], pillGlow, 0);
-
-            if (pClamped > 0.02f) {
-                this.glassRenderer.drawSingle(
-                        canvas, slot++, rawBackdrop, this.backdropPad,
-                        this.txEmojiRect, radius, this.rowAverageLuminance, this.density, dark, pClamped,
-                        this.litEmoji[0], this.litEmoji[1], this.emojiFx.glowAmount(), 0);
-            }
+        if (!expandRect.isEmpty() && expandBtn != null && expandBtn.isShown()) {
+            addGlass(txExpandRect, txExpandRect.height() * .5f, litExpand, expandFx, 0f);
         }
+        glassRenderer.drawButtons(canvas, rawBackdrop, backdropPad, rowAverageLuminance, density);
+        drawVoiceWaves(canvas);
+    }
 
-        // Left voice/keyboard glass button.
-        this.glassRenderer.drawSingle(
-                canvas, slot++, rawBackdrop, this.backdropPad,
-                this.txToggleRect, radius, this.rowAverageLuminance, this.density, dark, 1.0f,
-                this.litToggle[0], this.litToggle[1], this.toggleFx.glowAmount(), 0);
-
-        // Right '+' glass button.
-        if (this.add.isShown() && !this.txAddRect.isEmpty()) {
-            this.glassRenderer.drawSingle(
-                    canvas, slot++, rawBackdrop, this.backdropPad,
-                    this.txAddRect, radius, this.rowAverageLuminance, this.density, dark, 1.0f,
-                    this.litAdd[0], this.litAdd[1], this.addFx.glowAmount(), 0);
-        }
-
-        // Multi-line expand button if visible.
-        if (!this.expandRect.isEmpty() && this.expandBtn != null && this.expandBtn.isShown()) {
-            float er = Math.min(this.txExpandRect.width(), this.txExpandRect.height()) * 0.5f;
-            this.glassRenderer.drawSingle(
-                    canvas, slot, rawBackdrop, this.backdropPad,
-                    this.txExpandRect, er, this.rowAverageLuminance, this.density, dark, 1.0f,
-                    this.litExpand[0], this.litExpand[1], this.expandFx.glowAmount(), 0);
-        }
+    private void addGlass(RectF rect, float radius, float[] light, GlassButtonInteraction fx, float morph) {
+        float glow = fx.glowAmount();
+        float reach = Math.max(morph, 26f * density * glow);
+        glassRenderer.addButton(rect, radius, light, glow, reach, density);
     }
 
     private final class PanelCardDrawable extends Drawable {
@@ -1919,7 +1940,7 @@ final class WeChatComposer extends Drawable {
             int save = canvas.save();
             canvas.translate(this.rowInBacking[0], this.rowInBacking[1]);
             glassRenderer.drawAdaptivePanel(
-                    canvas, 5, rawBackdrop, backdropPad,
+                    canvas, 1, rawBackdrop, backdropPad,
                     panelCardRectInRow, PANEL_CORNER_DP * density, panelAverageLuminance, density, isNight());
             canvas.restoreToCount(save);
         }

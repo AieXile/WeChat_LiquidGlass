@@ -12,7 +12,12 @@ public final class AboutActivity extends SettingsActivity {
     @Override void buildPage() {
         TextView back = action("‹  返回");
         back.setOnClickListener(v -> finish());
-        add(body, back, 0);
+        LinearLayout nav = horizontal();
+        nav.addView(back, new LinearLayout.LayoutParams(0, -2, 1));
+        checkUpdate = action("检查更新");
+        checkUpdate.setOnClickListener(v -> ReleaseCheck.check(this, true));
+        nav.addView(checkUpdate);
+        add(body, nav, 0);
         add(body, text("关于项目", 26, INK, true), 12);
         LinearLayout project = card();
         add(project, text(PROJECT, 20, INK, true), 0);

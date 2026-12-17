@@ -1,4 +1,38 @@
-# 兼容性记录 · 2026-12-15
+# 兼容性记录 · 2026-12-17
+
+## 微信主题重建、悬浮输入栏与手势
+
+本轮测试包为 0.2.4（18），SHA-256 为 `52e3bfe57edc6bfa3119bcb306e2167574e34ef27fb974587ec98adf242f13d7`。签名、对齐和真机安装包哈希已核对。魅族 21、Android 16、LSPosed 2.2.2，微信 8.0.80（3220）来自该设备，base SHA-256 为 `024c53bfc192c463d56b66a676d9133f6d5b1cdcd435601d02d4f6632a333152`，无 split，热更新未知。
+
+| 检查 | 证据与范围 |
+| --- | --- |
+| 静态定位 | 3220 的 classes9.dex 中唯一 `com.tencent.mm.ui.LauncherUIBottomTabView.setTo(int):void` 写入 `d:int`，`getCurIdx():int` 读取同一字段。重建时先读此值再回退到页面位置。输入行沿用下文乐信 92ae8bf 的 chat_footer 类和已核对的 qhl、bkc。该机视图树中 ChattingContent 下唯一 `com.tencent.mm.pluginsdk.ui.tools.ScrollControlRecyclerView` 为 bp0，壁纸容器为 bk_。 |
+| 安装与回调 | 日志命中 callActivityOnResume、setTo 安装和底栏布局完成。切换系统主题时重建底栏，第四项定位 x=631。聊天设置开关先关再开，日志先后命中 floating_chat=false 和 true，重进设置只有一行。没有单独统计 setTo 的调用次数。 |
+| 首页 | 旧包在「我」切深色后仍显示设置行，高亮停在「微信」。新包从「我」切到深色，点通讯录再点我，切回浅色，检查设置行及高亮一致。 |
+| 聊天 | 在文件传输助手试过文字、语音、键盘和多行输入，清空测试文字。另在已有消息的聊天中滚动，按钮间能看到消息，玻璃内有模糊。滑到底依次打开加号和表情，末条消息完整位于输入栏上方。未发送消息或录音。 |
+| 动效 | 以用户 GIF 为视觉参考，在 Android View 上按 Liquify 78e011c 的合并距离场思路实现。触摸按下直接驱动过渡，原生状态负责确认。按住切换键时已能看到分离或融合，抬手后标签随微信改变。语音模式向上拖表情键，左右两侧同时黏连，上沿完整，松手还原。 |
+
+保留微信的消息列表尺寸、滚动范围和底部留白，只延展壁纸、放开可见项及输入栏的绘制裁剪。已被微信回收的消息不会额外绘制。退出时恢复裁剪、控件变换、背景与触摸代理。Android 13 以下或着色器不可用时保留简化外观。
+
+离线 Debug 构建和 Lint 通过（0 错误、24 警告）。兼容性测试与下表五个 APK 的静态检查通过。未在其他设备实测本轮动效，未完整覆盖横屏、读屏、录音、第三方主题及自定义壁纸。
+
+## 诊断、调色与深色适配
+
+本轮使用下表同一台魅族 21、Android 16、LSPosed 2.2.2。重新核对微信 3220 和 QQ 17090 的 base SHA-256，均与下表一致，无 split，热更新未知。其余三份样本只做静态检查。
+
+- 调色范围为首页底栏图标、文字和拖动镜像。沿用原生设置入口，`tab_color` 为零表示跟随应用，无此项时沿用宿主 `black_tabs` 或框架默认值。深色处理仅作用于绘制。对照本地 Liquify 2.0.0 示例源码 `78e011c458a722d1df058d7c01d8e7f969e41cb8`（Apache-2.0）的 `catalog/.../ui/Theme.kt`、`components/LiquidBottomTabs.kt` 与 `liquify/.../LiquifyTheme.kt`。本模块沿用自身 Java 渲染器，暗色容器为 40% 的 #121212、指示器为 10% 白色，深色前景单独提亮，QQ 的蓝色选中图形和白色细节分开着色。第三方 QQ 主题的色彩可能不同。
+- 两版 QQ 各有一处 `NewBottomTabSettingFragment.onViewCreated(View, Bundle):void` 调用 `com.tencent.mobileqq.fragment.bottomtab.b(LinearLayout, QQAppInterface)`，行字段为 `E:android.widget.LinearLayout`。设置页通过同级预览、标题和图标文字结构确认唯一候选。颜色行复用 `com.tencent.mobileqq.widget.listitem.a.x(View.OnClickListener):a`、`a.r(boolean):void`、`x$c$g(CharSequence,boolean,boolean)` 和 `x$c$g.h(CharSequence):void`。未知结构保留原生预览。预览使用原生图标，默认第一项展示选中胶囊，不接管首页的拖动和切页。
+- 模块首页手动收集生成包含包哈希的本机报告。宿主在回调、布局、设置等阶段写入有限状态，失败记录独立保留。没有回调并不等于确定未生效。测试副本将 QQ 颜色行类名替换为不存在的名称，实机确认仍显示原生频道项及首页开关，自动记录「颜色选项适配失败」。已恢复正常构建。
+- GitHub 更新检查面向正式发布的三段数字版本。测试时仓库私有，匿名接口返回 404，实机检查显示无法找到公开正式版。另用临时缓存模拟 v0.2.5，验证首页提示后还原，未发布新版本。没有仓库凭据打包入应用。
+
+实机操作与交付
+
+1. 从微信「我 → 设置 → 界面与显示」打开颜色行，旧黑色设置显示 #000000，输入 #16a3ff 后返回首页验证着色。恢复黑色后切换系统深色，对比同页同一选中项，四项由黑色变为白色与浅灰。
+2. 从 QQ「头像 → 设置 → 通用 → 主页底部导航栏设置」进入，验证夜间选中图标内部圆点和角标、关闭时预览恢复全宽、重新开启后四项完整显示，选择蓝色后预览立即同步。切回日间、重进设置验证黑色及四项仍在。两款应用最终均保持原有黑色选择，系统和 QQ 已恢复日间。
+3. 从模块首页检查 LSPosed 版本与作用域、手动报告、查看和清空。微信和 QQ 均命中页面回调及布局完成记录，切换方法 Hook 分别安装 1 和 2 个，不能据此推断所有切换回调均已触发。未完整覆盖拖动、读屏、横屏及第三方主题。
+4. 测试签名 APK 0.2.4（18）SHA-256 为 `629c25e561e5c13ca5813cf99e8717314443ada97934582969a2095dcf47be48`。与手机安装包一致。离线构建、签名、对齐、五样本静态检查和兼容测试通过，Debug Lint 为 0 错误、24 警告。
+
+## 2026-12-15 基线
 
 测试基线为 `89c6702` 之后的本地源码，模块 `io.github.liuran001.mmliquidglass` 仍为 `0.2.3-backdrop.11`（17）。用包哈希区分本轮产物。
 
@@ -40,7 +74,7 @@
 .\gradlew.bat --offline :app:assembleDebug :app:lintDebug
 $src = 'app/src/main/java/io/github/liuran001/mmliquidglass'
 $cp = '../liquidglass-chat/work/deps/*;build/test-compat'
-javac -cp $cp -d build/test-compat "$src/MemberResolver.java" "$src/TabGeometry.java" tools/CompatibilityTest.java tools/CheckHost.java
+javac -encoding UTF-8 -cp $cp -d build/test-compat "$src/MemberResolver.java" "$src/TabGeometry.java" "$src/TabTint.java" "$src/DiagnosticEvent.java" "$src/ReleaseVersion.java" "$src/ComposerMorph.java" tools/CompatibilityTest.java tools/CheckHost.java
 java -ea -cp $cp io.github.liuran001.mmliquidglass.CompatibilityTest
 java -cp $cp CheckHost build/wx8079.apk ../liquidglass-chat/work/wechat-8.0.80-device.apk build/wx8081.apk build/qq-9370.apk build/qq.apk
 ```

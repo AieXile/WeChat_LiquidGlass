@@ -25,10 +25,11 @@ import android.os.Build;
 final class LiquifyGlassRenderer {
     private static final float LIGHT_ANGLE_COS = 0.70710678f;
     private static final float LIGHT_ANGLE_SIN = 0.70710678f;
-    private static final int MAX_SLOTS = 6;
+    private static final int MAX_BUTTONS = 5;
+    private static final int MAX_SLOTS = 2;
 
     private static final float BUTTON_SATURATION = 1.5f;
-    private static final float BUTTON_BLUR_DP = 1.8f;
+    private static final float BUTTON_BLUR_DP = 4.5f;
     private static final float BUTTON_REFRACTION_HEIGHT_DP = 14.0f;
     private static final float BUTTON_REFRACTION_AMOUNT_DP = 26.0f;
     private static final float BUTTON_DEPTH_EFFECT = 0.35f;
@@ -152,12 +153,13 @@ final class LiquifyGlassRenderer {
             + "        float directional = mix(aligned, 1.0, highlightAmbient) * confidence;\n"
             + "        float rim = (1.0 - smoothstep(0.0, highlightWidth, max(-sd, 0.0))) * step(sd, 0.5);\n"
             + "        half intensity = half(rim * directional * mask * highlightIntensity);\n"
-            + "        color.rgb += highlightColor.rgb * intensity;\n"
+            + "        color.rgb = mix(color.rgb, highlightColor.rgb * color.a, intensity);\n"
             + "        color.a = min(color.a + intensity, half(1.0));\n"
             + "    }\n"
             + "    if (hairlineWidth > 0.0 && hairlineColor.a > 0.0) {\n"
             + "        float lineDist = -sd / max(fieldSlope, 0.25);\n"
-            + "        float line = (1.0 - smoothstep(hairlineWidth - 0.75, hairlineWidth, lineDist)) * mask;\n"
+            + "        float line = (1.0 - smoothstep(hairlineWidth - 0.5, hairlineWidth + 0.5, lineDist)) * mask;\n"
+            + "        line *= 0.66 + 0.34 * grad.y;\n"
             + "        half hAlpha = half(line) * hairlineColor.a;\n"
             + "        color = half4(hairlineColor.rgb * hAlpha, hAlpha) + color * (half(1.0) - hAlpha);\n"
             + "    }\n"
@@ -181,26 +183,40 @@ final class LiquifyGlassRenderer {
             + "    half3 lightMix = glowColor.rgb * touchLight(p, light0);\n"
             + SHADE_TAIL;
 
-    private static final String MERGE2_GLASS_SHADER = COMMON_PRELUDE
-            + "uniform float4 rect0; uniform float4 radii0; uniform float4 param0; uniform float4 light0;\n"
-            + "uniform float4 rect1; uniform float4 radii1; uniform float4 param1; uniform float4 light1;\n"
-            + "uniform float2 blend1;\n"
+    // Accumulate one distance field. The nearest control carries its interaction
+    // radius, so pressing a middle button can connect both sides independently.
+    private static final String GROUP_SHADER = COMMON_PRELUDE
+            + "uniform float4 rects[5]; uniform float4 params[5]; uniform float4 lights[5];\n"
+            + "uniform float count;\n"
+            + "uniform float emojiJoin;\n"
             + "half4 main(float2 coord) {\n"
             + "    float2 p = coord + offset;\n"
             + "    if (p.x < bounds.x || p.y < bounds.y || p.x > bounds.z || p.y > bounds.w) return half4(0.0);\n"
-            + "    float3 f0 = sdgElement(p, rect0, radii0);\n"
-            + "    float3 f1 = sdgElement(p, rect1, radii1);\n"
-            + "    float e0 = f0.x; float e1 = f1.x;\n"
-            + "    float h1 = blendWeight(e0, e1, blend1);\n"
-            + "    float sd = mix(e1, e0, h1) - blend1.x * h1 * (1.0 - h1);\n"
-            + "    float2 fieldGradient = mix(f1.yz, f0.yz, h1);\n"
-            + "    float take1 = step(e1, e0);\n"
-            + "    float2 nearestCenter = mix(rect0.xy, rect1.xy, take1);\n"
-            + "    float2 nearestHalfSize = mix(rect0.zw, rect1.zw, take1);\n"
-            + "    float2 refraction = mix(param1.zw, param0.zw, h1);\n"
-            + "    half3 l0 = glowColor.rgb * touchLight(p, light0);\n"
-            + "    half3 l1 = glowColor.rgb * touchLight(p, light1);\n"
-            + "    half3 lightMix = mix(l1, l0, half(h1));\n"
+            + "    float3 field = sdgElement(p, rects[0], float4(params[0].x));\n"
+            + "    float4 nearest = rects[0];\n"
+            + "    float reach = params[0].y;\n"
+            + "    float2 refraction = params[0].zw;\n"
+            + "    half spot = touchLight(p, lights[0]);\n"
+            + "    for (int i = 1; i < 5; ++i) {\n"
+            + "        if (float(i) < count) {\n"
+            + "            float3 nextField = sdgElement(p, rects[i], float4(params[i].x));\n"
+            + "            float k = max(reach, params[i].y);\n"
+            + "            if (i == 1) k = max(k, emojiJoin);\n"
+            + "            float t = blendWeight(field.x, nextField.x, float2(k, 0.5 / max(k, 0.001)));\n"
+            + "            float take = step(nextField.x, field.x);\n"
+            + "            nearest = mix(nearest, rects[i], take);\n"
+            + "            reach = mix(reach, params[i].y, take);\n"
+            + "            field = mix(nextField, field, t);\n"
+            + "            field.x -= k * t * (1.0 - t);\n"
+            + "            refraction = mix(params[i].zw, refraction, t);\n"
+            + "            spot = max(spot, touchLight(p, lights[i]));\n"
+            + "        }\n"
+            + "    }\n"
+            + "    float sd = field.x;\n"
+            + "    float2 fieldGradient = field.yz;\n"
+            + "    float2 nearestCenter = nearest.xy;\n"
+            + "    float2 nearestHalfSize = nearest.zw;\n"
+            + "    half3 lightMix = glowColor.rgb * spot;\n"
             + SHADE_TAIL;
 
     private final boolean shaderSupported;
@@ -208,8 +224,8 @@ final class LiquifyGlassRenderer {
     private final RenderNode blurredBackdrop;
     private final RenderNode adaptiveBackdrop;
     private final RenderNode[] layers;
-    private final RuntimeShader[] singleShaders;
-    private final RuntimeShader merge2Shader;
+    private final RuntimeShader panelShader;
+    private final RuntimeShader groupShader;
     private RenderEffect buttonFrostEffect;
     private float cachedButtonLuminance = -1.0f;
     private RenderEffect adaptiveEffect;
@@ -245,33 +261,30 @@ final class LiquifyGlassRenderer {
             }
 
             boolean agslOk = false;
-            RuntimeShader[] singles = null;
-            RuntimeShader merge2 = null;
+            RuntimeShader panel = null;
+            RuntimeShader group = null;
             if (Build.VERSION.SDK_INT >= 33) {
                 try {
-                    singles = new RuntimeShader[MAX_SLOTS];
-                    for (int i = 0; i < MAX_SLOTS; i++) {
-                        singles[i] = new RuntimeShader(SINGLE_GLASS_SHADER);
-                    }
-                    merge2 = new RuntimeShader(MERGE2_GLASS_SHADER);
+                    panel = new RuntimeShader(SINGLE_GLASS_SHADER);
+                    group = new RuntimeShader(GROUP_SHADER);
                     agslOk = true;
                 } catch (Throwable th) {
                     LiquidGlassModule.logErr("liquify AGSL shader rejected", th);
-                    singles = null;
-                    merge2 = null;
+                    panel = null;
+                    group = null;
                 }
             }
             this.shaderSupported = agslOk;
-            this.singleShaders = singles;
-            this.merge2Shader = merge2;
+            this.panelShader = panel;
+            this.groupShader = group;
         } else {
             this.blurSupported = false;
             this.shaderSupported = false;
             this.blurredBackdrop = null;
             this.adaptiveBackdrop = null;
             this.layers = null;
-            this.singleShaders = null;
-            this.merge2Shader = null;
+            this.panelShader = null;
+            this.groupShader = null;
         }
     }
 
@@ -293,8 +306,8 @@ final class LiquifyGlassRenderer {
             this.cachedButtonLuminance = lum;
             // Automatically lift brightness on dark/black backdrops so glass never turns muddy black.
             float darkWeight = clamp((0.55f - lum) / 0.55f, 0.0f, 1.0f);
-            float brightness = lerp(0.06f, 0.24f, darkWeight);
-            float contrast = lerp(0.88f, 0.76f, darkWeight);
+            float brightness = lerp(0.05f, 0.08f, darkWeight);
+            float contrast = lerp(0.94f, 0.92f, darkWeight);
             ColorMatrix cm = buildColorControlsMatrix(brightness, contrast, BUTTON_SATURATION);
             RenderEffect colorFx = RenderEffect.createColorFilterEffect(new ColorMatrixColorFilter(cm));
             float blurPx = BUTTON_BLUR_DP * density;
@@ -327,8 +340,8 @@ final class LiquifyGlassRenderer {
             this.cachedAdaptiveLuminance = lum;
             // Automatically brighten on dark/black wallpapers instead of darkening further.
             float darkWeight = clamp((0.55f - lum) / 0.55f, 0.0f, 1.0f);
-            float brightness = lerp(0.06f, 0.26f, darkWeight);
-            float contrast = lerp(0.88f, 0.74f, darkWeight);
+            float brightness = lerp(0.06f, 0.045f, darkWeight);
+            float contrast = lerp(0.88f, 0.95f, darkWeight);
             float blurDp = lerp(12.0f, 16.0f, darkWeight);
 
             ColorMatrix cm = buildColorControlsMatrix(brightness, contrast, 1.5f);
@@ -381,140 +394,76 @@ final class LiquifyGlassRenderer {
         return (a << 24) | 0x00141820;
     }
 
-    /**
-     * Draws a single adaptive Liquid Glass button without outer drop shadows.
-     */
-    void drawSingle(Canvas canvas, int slot, RenderNode rawBackdrop, int backdropPad,
-                    RectF rect, float cornerRadius, float rowLuminance, float density, boolean dark,
-                    float alpha, float litX, float litY, float glowStrength, int customTintColor) {
-        if (rect.width() <= 0.0f || rect.height() <= 0.0f || alpha <= 0.005f) return;
-        float r = Math.min(cornerRadius, Math.min(rect.width(), rect.height()) * 0.5f);
+    private final float[] rects = new float[MAX_BUTTONS * 4];
+    private final float[] params = new float[MAX_BUTTONS * 4];
+    private final float[] lights = new float[MAX_BUTTONS * 4];
+    private final RectF fallbackRect = new RectF();
+    private int count;
+    private float emojiJoin;
 
-        if (this.shaderSupported && rawBackdrop != null && canvas.isHardwareAccelerated()
-                && slot >= 0 && slot < MAX_SLOTS && Build.VERSION.SDK_INT >= 33) {
-            try {
-                ensureButtonBackdrop(rawBackdrop, rowLuminance, density);
-                int totalW = this.blurredBackdrop.getWidth();
-                int totalH = this.blurredBackdrop.getHeight();
-                if (totalW > 0 && totalH > 0) {
-                    RuntimeShader shader = this.singleShaders[slot];
-                    float minSide = Math.min(rect.width(), rect.height());
-                    float band = Math.min(BUTTON_REFRACTION_HEIGHT_DP * density, minSide * 0.45f);
-                    float bend = -Math.min(BUTTON_REFRACTION_AMOUNT_DP * density, minSide * 0.62f);
-
-                    shader.setFloatUniform("offset", -backdropPad, -backdropPad);
-                    shader.setFloatUniform("aaInverse", 0.9f);
-                    shader.setFloatUniform("bounds", rect.left - 3.0f, rect.top - 3.0f, rect.right + 3.0f, rect.bottom + 3.0f);
-                    shader.setFloatUniform("refractionHeight", band);
-                    shader.setFloatUniform("depthEffect", BUTTON_DEPTH_EFFECT);
-                    shader.setFloatUniform("dispersion", BUTTON_DISPERSION);
-                    shader.setFloatUniform("rect0", rect.centerX(), rect.centerY(), rect.width() * 0.5f, rect.height() * 0.5f);
-                    shader.setFloatUniform("radii0", r, r, r, r);
-                    shader.setFloatUniform("param0", 0.0f, 1.0f, band, bend);
-                    shader.setFloatUniform("light0", litX, litY, minSide * 1.5f, glowStrength);
-                    shader.setColorUniform("glowColor", Color.WHITE);
-
-                    int tint = customTintColor != 0
-                            ? customTintColor
-                            : adaptiveFrostTint(rowLuminance, 0.22f, 0.34f);
-                    boolean lightBg = rowLuminance > 0.45f;
-                    shader.setColorUniform("tintColor", tint);
-                    shader.setColorUniform("highlightColor", Color.WHITE);
-                    shader.setFloatUniform("highlightIntensity", lightBg ? 0.34f : 0.48f);
-                    shader.setFloatUniform("highlightWidth", Math.max(1.2f, 0.9f * density));
-                    shader.setFloatUniform("highlightNormal", LIGHT_ANGLE_COS, LIGHT_ANGLE_SIN);
-                    shader.setFloatUniform("highlightAmbient", 0.28f);
-                    shader.setColorUniform("hairlineColor", adaptiveRimHairlineColor(rowLuminance));
-                    shader.setFloatUniform("hairlineWidth", Math.max(1.0f, 0.85f * density));
-
-                    RenderNode layer = this.layers[slot];
-                    layer.setPosition(0, 0, totalW, totalH);
-                    RecordingCanvas rc = layer.beginRecording(totalW, totalH);
-                    try {
-                        rc.drawRenderNode(this.blurredBackdrop);
-                    } finally {
-                        layer.endRecording();
-                    }
-                    layer.setRenderEffect(RenderEffect.createRuntimeShaderEffect(shader, "content"));
-                    layer.setAlpha(alpha);
-
-                    int save = canvas.save();
-                    canvas.translate(-backdropPad, -backdropPad);
-                    canvas.drawRenderNode(layer);
-                    canvas.restoreToCount(save);
-                    return;
-                }
-            } catch (Throwable th) {
-                LiquidGlassModule.logErr("liquify single draw failed", th);
-            }
-        }
-
-        drawFallbackGlass(canvas, rect, r, rowLuminance, alpha, customTintColor);
+    void beginButtons(float emojiJoin) {
+        // The transition joins only slots 0 and 1. Drag reach still propagates
+        // to every neighbour, including the add button.
+        this.emojiJoin = emojiJoin;
+        count = 0;
+        unionBounds.setEmpty();
     }
 
-    /**
-     * Draws a Liquify Metaball merged pair with adaptive optical glass & zero outer shadows.
-     */
-    void drawMergedPair(Canvas canvas, int slot, RenderNode rawBackdrop, int backdropPad,
-                        RectF rect0, float r0, float litX0, float litY0, float glow0,
-                        RectF rect1, float r1, float litX1, float litY1, float glow1,
-                        float mergeReachPx, float rowLuminance, float density, boolean dark, float alpha) {
-        if (alpha <= 0.005f || rect0.width() <= 0.0f || rect1.width() <= 0.0f) return;
-        float radius0 = Math.min(r0, Math.min(rect0.width(), rect0.height()) * 0.5f);
-        float radius1 = Math.min(r1, Math.min(rect1.width(), rect1.height()) * 0.5f);
+    void addButton(RectF rect, float radius, float[] light, float glow, float reach, float density) {
+        if (rect.isEmpty() || count == MAX_BUTTONS) return;
+        int i = count++ * 4;
+        unionBounds.union(rect);
+        float side = Math.min(rect.width(), rect.height());
+        rects[i] = rect.centerX();
+        rects[i + 1] = rect.centerY();
+        rects[i + 2] = rect.width() * .5f;
+        rects[i + 3] = rect.height() * .5f;
+        params[i] = Math.min(radius, side * .5f);
+        params[i + 1] = reach;
+        params[i + 2] = Math.min(BUTTON_REFRACTION_HEIGHT_DP * density, side * .45f);
+        params[i + 3] = -Math.min(BUTTON_REFRACTION_AMOUNT_DP * density, side * .62f);
+        lights[i] = light[0];
+        lights[i + 1] = light[1];
+        lights[i + 2] = side * 1.5f;
+        lights[i + 3] = glow;
+    }
 
-        if (this.shaderSupported && rawBackdrop != null && canvas.isHardwareAccelerated()
-                && Build.VERSION.SDK_INT >= 33 && this.merge2Shader != null) {
+    void drawButtons(Canvas canvas, RenderNode rawBackdrop, int backdropPad, float rowLuminance, float density) {
+        if (count == 0) return;
+        if (shaderSupported && rawBackdrop != null && canvas.isHardwareAccelerated() && Build.VERSION.SDK_INT >= 33) {
             try {
                 ensureButtonBackdrop(rawBackdrop, rowLuminance, density);
-                int totalW = this.blurredBackdrop.getWidth();
-                int totalH = this.blurredBackdrop.getHeight();
+                int totalW = blurredBackdrop.getWidth();
+                int totalH = Math.min(blurredBackdrop.getHeight(),
+                        (int) Math.ceil(unionBounds.bottom + backdropPad + 16f * density));
                 if (totalW > 0 && totalH > 0) {
-                    this.unionBounds.set(rect0);
-                    this.unionBounds.union(rect1);
-                    float expand = Math.max(4.0f, mergeReachPx * 0.55f + 4.0f);
-                    this.unionBounds.inset(-expand, -expand);
-
-                    RuntimeShader shader = this.merge2Shader;
-                    float min0 = Math.min(rect0.width(), rect0.height());
-                    float min1 = Math.min(rect1.width(), rect1.height());
-                    float band0 = Math.min(BUTTON_REFRACTION_HEIGHT_DP * density, min0 * 0.45f);
-                    float bend0 = -Math.min(BUTTON_REFRACTION_AMOUNT_DP * density, min0 * 0.62f);
-                    float band1 = Math.min(BUTTON_REFRACTION_HEIGHT_DP * density, min1 * 0.45f);
-                    float bend1 = -Math.min(BUTTON_REFRACTION_AMOUNT_DP * density, min1 * 0.62f);
-                    float blendInv = mergeReachPx > 0.0f ? 0.5f / mergeReachPx : 0.0f;
-
+                    unionBounds.inset(-12f * density, -12f * density);
+                    RuntimeShader shader = groupShader;
                     shader.setFloatUniform("offset", -backdropPad, -backdropPad);
-                    shader.setFloatUniform("aaInverse", 0.9f);
-                    shader.setFloatUniform("bounds", this.unionBounds.left, this.unionBounds.top,
-                            this.unionBounds.right, this.unionBounds.bottom);
-                    shader.setFloatUniform("refractionHeight", Math.max(band0, band1));
+                    shader.setFloatUniform("aaInverse", .9f);
+                    shader.setFloatUniform("bounds", unionBounds.left, unionBounds.top,
+                            unionBounds.right, unionBounds.bottom);
+                    shader.setFloatUniform("refractionHeight", BUTTON_REFRACTION_HEIGHT_DP * density);
                     shader.setFloatUniform("depthEffect", BUTTON_DEPTH_EFFECT);
                     shader.setFloatUniform("dispersion", BUTTON_DISPERSION);
-
-                    shader.setFloatUniform("rect0", rect0.centerX(), rect0.centerY(), rect0.width() * 0.5f, rect0.height() * 0.5f);
-                    shader.setFloatUniform("radii0", radius0, radius0, radius0, radius0);
-                    shader.setFloatUniform("param0", mergeReachPx, 1.0f, band0, bend0);
-                    shader.setFloatUniform("light0", litX0, litY0, min0 * 1.5f, glow0);
-
-                    shader.setFloatUniform("rect1", rect1.centerX(), rect1.centerY(), rect1.width() * 0.5f, rect1.height() * 0.5f);
-                    shader.setFloatUniform("radii1", radius1, radius1, radius1, radius1);
-                    shader.setFloatUniform("param1", mergeReachPx, 1.0f, band1, bend1);
-                    shader.setFloatUniform("light1", litX1, litY1, min1 * 1.5f, glow1);
-                    shader.setFloatUniform("blend1", mergeReachPx, blendInv);
+                    shader.setFloatUniform("count", (float) count);
+                    shader.setFloatUniform("emojiJoin", emojiJoin);
+                    shader.setFloatUniform("rects", rects);
+                    shader.setFloatUniform("params", params);
+                    shader.setFloatUniform("lights", lights);
 
                     boolean lightBg = rowLuminance > 0.45f;
                     shader.setColorUniform("glowColor", Color.WHITE);
-                    shader.setColorUniform("tintColor", adaptiveFrostTint(rowLuminance, 0.22f, 0.34f));
+                    shader.setColorUniform("tintColor", adaptiveFrostTint(rowLuminance, 0.20f, 0.08f));
                     shader.setColorUniform("highlightColor", Color.WHITE);
-                    shader.setFloatUniform("highlightIntensity", lightBg ? 0.34f : 0.48f);
-                    shader.setFloatUniform("highlightWidth", Math.max(1.2f, 0.9f * density));
+                    shader.setFloatUniform("highlightIntensity", lightBg ? 0.78f : 0.40f);
+                    shader.setFloatUniform("highlightWidth", Math.max(1.5f, 1.4f * density));
                     shader.setFloatUniform("highlightNormal", LIGHT_ANGLE_COS, LIGHT_ANGLE_SIN);
-                    shader.setFloatUniform("highlightAmbient", 0.28f);
-                    shader.setColorUniform("hairlineColor", adaptiveRimHairlineColor(rowLuminance));
-                    shader.setFloatUniform("hairlineWidth", Math.max(1.0f, 0.85f * density));
+                    shader.setFloatUniform("highlightAmbient", 0.48f);
+                    shader.setColorUniform("hairlineColor", lightBg ? 0x69141820 : 0x36FFFFFF);
+                    shader.setFloatUniform("hairlineWidth", Math.max(1.0f, 0.55f * density));
 
-                    RenderNode layer = this.layers[slot];
+                    RenderNode layer = layers[0];
                     layer.setPosition(0, 0, totalW, totalH);
                     RecordingCanvas rc = layer.beginRecording(totalW, totalH);
                     try {
@@ -523,7 +472,7 @@ final class LiquifyGlassRenderer {
                         layer.endRecording();
                     }
                     layer.setRenderEffect(RenderEffect.createRuntimeShaderEffect(shader, "content"));
-                    layer.setAlpha(alpha);
+                    layer.setAlpha(1f);
 
                     int save = canvas.save();
                     canvas.translate(-backdropPad, -backdropPad);
@@ -532,12 +481,15 @@ final class LiquifyGlassRenderer {
                     return;
                 }
             } catch (Throwable th) {
-                LiquidGlassModule.logErr("liquify merged pair failed", th);
+                LiquidGlassModule.logErr("liquify button group failed", th);
             }
         }
 
-        drawSingle(canvas, slot, rawBackdrop, backdropPad, rect0, radius0, rowLuminance, density, dark, alpha, litX0, litY0, glow0, 0);
-        drawSingle(canvas, slot + 1, rawBackdrop, backdropPad, rect1, radius1, rowLuminance, density, dark, alpha, litX1, litY1, glow1, 0);
+        for (int i = 0; i < count * 4; i += 4) {
+            fallbackRect.set(rects[i] - rects[i + 2], rects[i + 1] - rects[i + 3],
+                    rects[i] + rects[i + 2], rects[i + 1] + rects[i + 3]);
+            drawFallbackGlass(canvas, fallbackRect, params[i], rowLuminance, 1f, 0);
+        }
     }
 
     /**
@@ -570,7 +522,7 @@ final class LiquifyGlassRenderer {
                 int totalW = this.adaptiveBackdrop.getWidth();
                 int totalH = this.adaptiveBackdrop.getHeight();
                 if (totalW > 0 && totalH > 0) {
-                    RuntimeShader shader = this.singleShaders[slot];
+                    RuntimeShader shader = panelShader;
                     float minSide = Math.min(panelRect.width(), panelRect.height());
                     float band = Math.min(24.0f * density, minSide * 0.45f);
                     float bend = -minSide * 0.5f;
@@ -589,7 +541,7 @@ final class LiquifyGlassRenderer {
                     shader.setFloatUniform("light0", 0.0f, 0.0f, 0.0f, 0.0f);
                     shader.setColorUniform("glowColor", Color.WHITE);
 
-                    shader.setColorUniform("tintColor", adaptiveFrostTint(averageLuminance, 0.32f, 0.42f));
+                    shader.setColorUniform("tintColor", adaptiveFrostTint(averageLuminance, 0.32f, 0.025f));
                     shader.setColorUniform("highlightColor", Color.WHITE);
                     // Disable 4-sided highlight/hairline inside shader; draw top-only bevel below.
                     shader.setFloatUniform("highlightIntensity", 0.0f);
@@ -623,7 +575,7 @@ final class LiquifyGlassRenderer {
 
         if (!rendered) {
             this.fallbackFill.setStyle(Paint.Style.FILL);
-            this.fallbackFill.setColor(averageLuminance > 0.45f ? 0xE6FFFFFF : 0xD8828690);
+            this.fallbackFill.setColor(averageLuminance > 0.45f ? 0xE6FFFFFF : 0xF02A2A2C);
             canvas.drawPath(this.fallbackPath, this.fallbackFill);
         }
 
@@ -667,9 +619,14 @@ final class LiquifyGlassRenderer {
 
     private void drawFallbackGlass(Canvas canvas, RectF rect, float r, float lum, float alpha, int customTint) {
         this.fallbackFill.setStyle(Paint.Style.FILL);
-        int baseTint = customTint != 0 ? customTint : (lum > 0.45f ? 0xD8FFFFFF : 0xCC7A7E88);
+        int baseTint = customTint != 0 ? customTint : (lum > 0.45f ? 0xD8FFFFFF : 0xE63B3B3D);
         int a = Math.round(((baseTint >>> 24) & 0xFF) * alpha);
         this.fallbackFill.setColor((a << 24) | (baseTint & 0x00FFFFFF));
+        canvas.drawRoundRect(rect, r, r, this.fallbackFill);
+        this.fallbackFill.setStyle(Paint.Style.STROKE);
+        this.fallbackFill.setColor(lum > 0.45f ? 0x30141820 : 0x4DFFFFFF);
+        this.fallbackFill.setAlpha(Math.round(this.fallbackFill.getAlpha() * alpha));
+        this.fallbackFill.setStrokeWidth(1f);
         canvas.drawRoundRect(rect, r, r, this.fallbackFill);
     }
 

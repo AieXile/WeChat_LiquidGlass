@@ -11,7 +11,7 @@ public final class CheckHost {
     private static final String ADAPTER = QQ + "QUIListItemAdapter;";
     private static final String QQ_FRAGMENT = "Lcom/tencent/mobileqq/fragment/BottomTabSetting/NewBottomTabSettingFragment;";
     private static final String WX_SWITCH = "Lcom/tencent/mm/ui/widget/MMSwitchBtn;";
-    private static final Set<String> targets = Set.of(ADAPTER, QQ_FRAGMENT, QQ + "x$c$f;",
+    private static final Set<String> targets = Set.of(ADAPTER, QQ_FRAGMENT, QQ + "x$c$f;", QQ + "x$c$g;", QQ + "a;",
             "Lcom/tencent/mobileqq/widget/QQTabLayout;", WX_SWITCH,
             "Lcom/tencent/mm/ui/LauncherUIBottomTabView;", "Lcom/tencent/mm/pluginsdk/ui/chat/ChatFooter;",
             "Lcom/tencent/mm/plugin/setting/ui/setting_new/CommonSettingsUI;");
@@ -60,8 +60,14 @@ public final class CheckHost {
                 require(methods, "Lcom/tencent/mobileqq/widget/QQTabLayout;->setCurrentTab(I)V");
                 String submit = unique(methods, ADAPTER + "->", "([" + QQ + "Group;)V");
                 require(calls, submit);
+                require(calls, QQ_FRAGMENT + "->E:Landroid/widget/LinearLayout;");
+                require(calls, "Lcom/tencent/mobileqq/fragment/bottomtab/b;-><init>(Landroid/widget/LinearLayout;Lcom/tencent/mobileqq/app/QQAppInterface;)V");
                 unique(methods, ADAPTER + "->", "(" + QQ + "a;)V");
                 require(methods, QQ + "x$c$f;->h(Landroid/widget/CompoundButton$OnCheckedChangeListener;)V");
+                require(methods, QQ + "a;->x(Landroid/view/View$OnClickListener;)" + QQ + "a;");
+                require(methods, QQ + "a;->r(Z)V");
+                require(methods, QQ + "x$c$g;-><init>(Ljava/lang/CharSequence;ZZ)V");
+                require(methods, QQ + "x$c$g;->h(Ljava/lang/CharSequence;)V");
             }
         }
     }

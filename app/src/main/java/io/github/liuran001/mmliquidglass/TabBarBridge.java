@@ -17,6 +17,8 @@ final class TabBarBridge {
     private static volatile boolean sHooked;
     private static final HashMap<Class<?>, Method> sPageGetters = new HashMap<>();
     private static final HashSet<Class<?>> sNotAPager = new HashSet<>();
+    private static Class<?> weChatBarClass;
+    private static Method weChatIndexGetter;
 
     private TabBarBridge() {
     }
@@ -52,6 +54,7 @@ final class TabBarBridge {
             }
         }
         sHooked = i > 0;
+        HostDiagnostics.hooks = i;
         if (sHooked) {
             return;
         }
@@ -64,6 +67,7 @@ final class TabBarBridge {
         if ((thisObject instanceof View) && (arg instanceof Integer)) {
             if (!z || isTabView((View) thisObject)) {
                 LiquidGlassInstaller.onTabChanged((View) thisObject, ((Integer) arg).intValue());
+                HostDiagnostics.record((View) thisObject, DiagnosticEvent.SWITCH);
             }
         }
     }
@@ -88,6 +92,7 @@ final class TabBarBridge {
         }
         java.util.ArrayList<ViewGroup> matches = new java.util.ArrayList<>(2);
         collectShapes(view, matches);
+        HostDiagnostics.candidates = matches.size();
         if (matches.size() != 1) {
             return null;
         }
@@ -303,6 +308,26 @@ final class TabBarBridge {
                 }
                 i++;
             }
+        }
+        return -1;
+    }
+
+    // setTo(int) and getCurIdx() share the native index. During theme recreation
+    // the visible child can be laid out at x=0 even when the fourth tab is active.
+    static int weChatSlot(View bar, ViewGroup row) {
+        if (bar == null || row == null || !HostApp.WECHAT.isTabViewClass(bar.getClass().getName())) return -1;
+        try {
+            if (weChatBarClass != bar.getClass()) {
+                weChatBarClass = bar.getClass();
+                weChatIndexGetter = null;
+                Method getter = weChatBarClass.getMethod(HostApp.WECHAT.currentIndexMethod);
+                if (getter.getReturnType() == int.class && !java.lang.reflect.Modifier.isStatic(getter.getModifiers())) {
+                    weChatIndexGetter = getter;
+                }
+            }
+            if (weChatIndexGetter != null) return slotForIndex(row, (int) weChatIndexGetter.invoke(bar));
+        } catch (ReflectiveOperationException | RuntimeException ignored) {
+            weChatIndexGetter = null;
         }
         return -1;
     }

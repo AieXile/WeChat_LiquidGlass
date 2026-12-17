@@ -1,7 +1,10 @@
 package io.github.liuran001.mmliquidglass;
 
 import android.app.Activity;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.graphics.*;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
@@ -17,7 +20,8 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Executor;
 
 public class SettingsActivity extends Activity {
-    static final int BLUE = 0xff1666df, INK = 0xff102745, MUTED = 0xff546a84, BG = 0xfff2f7ff;
+    int BLUE = 0xff1666df, INK = 0xff102745, MUTED = 0xff546a84, BG = 0xfff2f7ff;
+    private boolean dark;
     static final String PROJECT = "WeChat_LiquidGlass";
     static final String URL = "https://github.com/AieXile/" + PROJECT;
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
@@ -28,13 +32,27 @@ public class SettingsActivity extends Activity {
     private static String framework = "等待框架连接";
     private static String scope = "";
     LinearLayout body;
-    TextView status, version;
+    TextView status, version, checkUpdate;
+    private TextView release;
+    private TextView failure, collect, viewReport;
+    private final Runnable checkConnection = () -> {
+        if (service == null) recordFrameworkFailure("打开模块 5 秒后仍未连接框架");
+    };
+    private final SharedPreferences.OnSharedPreferenceChangeListener reportsChanged =
+            (prefs, key) -> updateReports();
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
+        dark = GlassDialog.night(this);
+        if (dark) {
+            BLUE = 0xff86bbff;
+            INK = 0xffeff5ff;
+            MUTED = 0xffb2c2d9;
+            BG = 0xff0d1623;
+        }
         getWindow().setStatusBarColor(BG);
         getWindow().setNavigationBarColor(BG);
-        getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
+        getWindow().getDecorView().setSystemUiVisibility(dark ? 0 : View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
                 | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
         ScrollView scroll = new ScrollView(this);
         scroll.setBackgroundColor(BG);
@@ -66,8 +84,22 @@ public class SettingsActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         active = new WeakReference<>(this);
+        updateRelease(null, false);
+        if (release != null) ReleaseCheck.check(this, false);
+        if (failure != null) {
+            Diagnostics.prefs(this).registerOnSharedPreferenceChangeListener(reportsChanged);
+            MAIN.postDelayed(checkConnection, 5000);
+            updateReports();
+        }
         update();
         refresh();
+    }
+
+    @Override protected void onPause() {
+        if (active.get() == this) active.clear();
+        MAIN.removeCallbacks(checkConnection);
+        if (failure != null) Diagnostics.prefs(this).unregisterOnSharedPreferenceChangeListener(reportsChanged);
+        super.onPause();
     }
 
     private static void refresh() {
@@ -100,6 +132,42 @@ public class SettingsActivity extends Activity {
         if (page.status != null) page.status.setText(scope.isEmpty()
                 ? framework : page.getString(R.string.framework_scope, framework, scope));
         if (page.version != null) page.version.setText(framework);
+        if (page.failure != null && "尚未勾选应用".equals(scope))
+            page.recordFrameworkFailure(framework + " · " + scope);
+    }
+
+    static void updateRelease(String error, boolean manual) {
+        SettingsActivity page = active.get();
+        if (page == null || page.isDestroyed() || page.isFinishing()) return;
+        String tag = ReleaseCheck.available(page);
+        if (page.release != null) {
+            page.release.setVisibility(tag == null ? View.GONE : View.VISIBLE);
+            if (tag != null) {
+                String title = "发现新版本 " + tag + "   ·   查看发布页  ›";
+                page.release.setText(title);
+            }
+        }
+        if (page.checkUpdate == null) return;
+        boolean waiting = ReleaseCheck.checking && ReleaseCheck.manualPending;
+        page.checkUpdate.setText(waiting ? "正在检查…" : "检查更新");
+        page.checkUpdate.setEnabled(!waiting);
+        if (!manual || ReleaseCheck.checking) return;
+        String title = error != null ? "检查更新失败" : tag == null ? "已是最新版本" : "发现新版本 " + tag;
+        GlassDialog dialog = new GlassDialog(page, page.dark, title);
+        String detail = error != null ? error : tag == null ? "当前版本与 GitHub 正式版一致或更新。"
+                : "前往 GitHub 查看更新说明和安装包。";
+        dialog.panel.addView(dialog.label(detail, 15, dialog.muted));
+        dialog.button("关闭", false, null);
+        dialog.button("打开 GitHub", true, page::openReleases);
+        dialog.show();
+    }
+
+    private void openReleases() {
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(ReleaseCheck.PAGE)));
+        } catch (android.content.ActivityNotFoundException e) {
+            Toast.makeText(this, "未找到可用的浏览器", Toast.LENGTH_SHORT).show();
+        }
     }
 
     void buildPage() {
@@ -146,6 +214,43 @@ public class SettingsActivity extends Activity {
         add(copy, status, 10);
         banner.addView(copy, -1, -2);
         add(body, banner, 10);
+        release = action("");
+        release.setGravity(Gravity.CENTER);
+        release.setPadding(dp(14), dp(6), dp(14), dp(6));
+        GradientDrawable notice = new GradientDrawable();
+        notice.setColor(dark ? 0xff25364e : 0xffdeedff);
+        notice.setCornerRadius(dp(20));
+        release.setBackground(notice);
+        release.setOnClickListener(v -> openReleases());
+        release.setVisibility(View.GONE);
+        add(body, release, 12);
+        LinearLayout diagnostics = card();
+        add(diagnostics, text("适配诊断", 18, INK, true), 0);
+        failure = text("", 14, MUTED, false);
+        add(diagnostics, failure, 6);
+        add(diagnostics, text("检测到异常时自动记录。仅保存在本机，不含聊天内容，复制后可自行反馈。", 13, MUTED, false), 4);
+        LinearLayout actions = horizontal();
+        collect = action("收集信息");
+        viewReport = action("查看记录");
+        collect.setGravity(Gravity.CENTER);
+        collect.setTextColor(Color.WHITE);
+        collect.setOnFocusChangeListener(null);
+        GradientDrawable primary = new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
+                new int[]{0xff1254d5, 0xff2478f5});
+        primary.setCornerRadius(dp(24));
+        collect.setBackground(primary);
+        viewReport.setGravity(Gravity.CENTER);
+        GradientDrawable secondary = new GradientDrawable();
+        secondary.setColor(dark ? 0xff25364e : 0xffedf4ff);
+        secondary.setCornerRadius(dp(24));
+        viewReport.setBackground(secondary);
+        actions.addView(collect, new LinearLayout.LayoutParams(0, -2, 1));
+        LinearLayout.LayoutParams other = new LinearLayout.LayoutParams(0, -2, 1);
+        other.setMarginStart(dp(10));
+        actions.addView(viewReport, other);
+        add(diagnostics, actions, 14);
+        collect.setOnClickListener(v -> collectReport());
+        viewReport.setOnClickListener(v -> showReport());
         add(body, text("使用指南", 19, INK, true), 24);
         add(body, text("在 LSPosed 中启用模块，勾选需要的应用并重启该应用。开关在各自的设置页里。", 14, MUTED, false), 7);
         LinearLayout wx = card();
@@ -156,7 +261,61 @@ public class SettingsActivity extends Activity {
         LinearLayout qq = card();
         add(qq, text("QQ", 18, BLUE, true), 0);
         route(qq, "首页悬浮底栏", "头像 → 设置 → 通用 → 主页底部导航栏设置", "在「频道」下方开启。");
-        add(body, text("开启首页悬浮底栏后，可在同一页将底栏图标和文字设为黑色。两款应用分别保存设置。", 13, MUTED, false), 16);
+        add(body, text("开启首页悬浮底栏后，点「底栏图标和文字颜色」选色或输入 #RRGGBB。微信和 QQ 分别保存。", 13, MUTED, false), 16);
+    }
+
+    private void recordFrameworkFailure(String reason) {
+        Diagnostics.prefs(this).edit().putString("frameworkFailure", Diagnostics.now() + " · " + reason
+                + "\n" + Diagnostics.environment(this)).apply();
+    }
+
+    private void updateReports() {
+        String errors = Diagnostics.failures(this);
+        boolean manual = Diagnostics.prefs(this).contains("manual");
+        failure.setText(!errors.isEmpty() ? "已自动记录异常" : manual ? "已保存手动报告" : "暂无异常记录");
+        viewReport.setVisibility(manual || !errors.isEmpty() ? View.VISIBLE : View.GONE);
+    }
+
+    private void collectReport() {
+        collect.setEnabled(false);
+        collect.setText("正在收集…");
+        viewReport.setEnabled(false);
+        String state = status.getText().toString();
+        android.content.Context app = getApplicationContext();
+        IO.execute(() -> {
+            String report = Diagnostics.collect(app, state);
+            Diagnostics.prefs(app).edit().putString("manual", report).apply();
+            MAIN.post(() -> {
+                if (isDestroyed() || isFinishing()) return;
+                collect.setEnabled(true);
+                collect.setText("收集信息");
+                viewReport.setEnabled(true);
+                if (hasWindowFocus()) showReport();
+            });
+        });
+    }
+
+    private void showReport() {
+        String errors = Diagnostics.failures(this);
+        String manual = Diagnostics.prefs(this).getString("manual", "");
+        String report = (errors.isEmpty() ? "" : "自动记录\n" + errors + "\n\n") + manual;
+        GlassDialog dialog = new GlassDialog(this, dark, "适配信息");
+        TextView contents = text(report.trim(), 14, INK, false);
+        contents.setLineSpacing(dp(3), 1);
+        contents.setTextIsSelectable(true);
+        contents.setPadding(dp(14), dp(12), dp(14), dp(12));
+        contents.setBackground(dialog.round(dialog.inset, 18));
+        dialog.panel.addView(contents, -1, -2);
+        dialog.button("清空", false, () -> {
+            Diagnostics.prefs(this).edit().clear().apply();
+            updateReports();
+        });
+        dialog.button("关闭", false, null);
+        dialog.button("复制", true, () -> {
+            getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("LiquidGlass", report));
+            Toast.makeText(this, "适配信息已复制", Toast.LENGTH_SHORT).show();
+        });
+        dialog.show();
     }
 
     private void route(LinearLayout card, String title, String path, String note) {
@@ -179,7 +338,7 @@ public class SettingsActivity extends Activity {
     LinearLayout card() {
         LinearLayout card = column();
         GradientDrawable bg = new GradientDrawable();
-        bg.setColor(Color.WHITE);
+        bg.setColor(dark ? 0xff192638 : Color.WHITE);
         bg.setCornerRadius(dp(19));
         card.setBackground(bg);
         card.setPadding(dp(18), dp(17), dp(18), dp(18));
@@ -188,7 +347,7 @@ public class SettingsActivity extends Activity {
     }
     void divider(LinearLayout parent) {
         View line = new View(this);
-        line.setBackgroundColor(0xffe5edf8);
+        line.setBackgroundColor(dark ? 0xff304157 : 0xffe5edf8);
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, 1);
         params.topMargin = dp(15);
         parent.addView(line, params);

@@ -95,6 +95,7 @@ public class LiquidGlassModule extends XposedModule {
                 Activity activity = (Activity) arg;
                 String name = arg.getClass().getName();
                 GlassConfig.load(activity);
+                HostDiagnostics.record(activity.getWindow().getDecorView(), DiagnosticEvent.RESUME);
                 try {
                     HostSettings.onResume(activity, hostApp);
                 } catch (RuntimeException e) {
@@ -133,9 +134,9 @@ public class LiquidGlassModule extends XposedModule {
 
     /* JADX INFO: Access modifiers changed from: private */
     public static void updateAppearance(SharedPreferences sharedPreferences) {
-        boolean previous = GlassConfig.blackTabs;
+        int previous = GlassConfig.tabColor;
         GlassConfig.setDefaultBlack(sharedPreferences.getBoolean(GlassConfig.BLACK_TABS, false));
-        if (GlassConfig.blackTabs != previous) {
+        if (GlassConfig.tabColor != previous) {
             LiquidGlassInstaller.invalidateAppearance();
         }
     }

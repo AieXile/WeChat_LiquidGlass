@@ -16,8 +16,8 @@ import java.util.List;
  * plus a multi-target TouchDelegate so shifted visual glass rects stay 100% clickable.
  */
 final class GlassButtonInteraction {
-    private static final float PRESS_DAMPING = 0.5f;
-    private static final float PRESS_STIFFNESS = 300.0f;
+    private static final float PRESS_DAMPING = 0.72f;
+    private static final float PRESS_STIFFNESS = 780.0f;
     private static final float RELEASE_DAMPING = 0.5f;
     private static final float RELEASE_STIFFNESS = 300.0f;
     // Matches Kyant0/AndroidLiquidGlass LiquidButton.kt (maxOffset = minDimension, initialDerivative = 0.05f).
@@ -91,6 +91,8 @@ final class GlassButtonInteraction {
             this.tracking = true;
             this.offsetX.snapTo(this.offsetX.value());
             this.offsetY.snapTo(this.offsetY.value());
+            // Establish a visible neck even when DOWN and UP land in the same frame.
+            if (press.value() < .42f) press.snapTo(.42f);
             this.press.animateTo(1.0f);
             return;
         }

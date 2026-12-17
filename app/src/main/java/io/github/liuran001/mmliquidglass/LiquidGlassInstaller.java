@@ -129,6 +129,7 @@ final class LiquidGlassInstaller {
         LiquidGlassHostLayout liquidGlassHostLayout = sHostRef.get();
         if (!GlassConfig.floatingTabs) {
             // The installer changes window insets, pager dimensions and native tab parents.
+            HostDiagnostics.record(decorView, DiagnosticEvent.OFF);
             // Rebuild only the decorated home when returning from Settings.
             if (liquidGlassHostLayout != null && liquidGlassHostLayout.getRootView() == decorView) {
                 decorView.post(() -> {
@@ -155,11 +156,13 @@ final class LiquidGlassInstaller {
 
     /* JADX INFO: Access modifiers changed from: private */
     public static void tryInstall(Activity activity, View view, int i) {
-        if (!GlassConfig.floatingTabs) return;
+        if (!GlassConfig.floatingTabs || sActivityRef.get() != activity) return;
         try {
             if (!activity.isFinishing() && !activity.isDestroyed()) {
                 LiquidGlassHostLayout liquidGlassHostLayout = sHostRef.get();
                 if (liquidGlassHostLayout != null && liquidGlassHostLayout.isAttachedToWindow() && liquidGlassHostLayout.getRootView() == view.getRootView()) {
+                    View bar = sTabViewRef.get();
+                    if (bar != null) HostDiagnostics.record(bar, DiagnosticEvent.ATTACHED);
                     reassertBottom(activity);
                     return;
                 }
@@ -175,10 +178,13 @@ final class LiquidGlassInstaller {
                     view.postDelayed(new LiquidGlassInstaller$$ExternalSyntheticLambda9(activity, view, i), 250L);
                     return;
                 }
-                LiquidGlassModule.log(5, "tab bar not found after 40 attempts, giving up; tree=" + TabBarBridge.describeTree(view));
+                if (view.isAttachedToWindow() && view.hasWindowFocus())
+                    HostDiagnostics.record(view, DiagnosticEvent.MISSING);
+                LiquidGlassModule.log(5, "tab bar not found after 40 attempts, giving up");
             }
         } catch (Throwable th) {
             LiquidGlassModule.logErr("install failed", th);
+            HostDiagnostics.record(view, DiagnosticEvent.INSTALL);
         }
     }
 
@@ -219,6 +225,7 @@ final class LiquidGlassInstaller {
         ViewGroup viewGroupFindBackdrop = findBackdrop(viewGroup2, viewGroup);
         if (viewGroupFindBackdrop == null) {
             LiquidGlassModule.log(5, "no backdrop sibling found, glass would refract nothing");
+            HostDiagnostics.record(viewGroup, DiagnosticEvent.BACKDROP);
             return;
         }
         int iIndexOfChild = viewGroup2.indexOfChild(viewGroup);
@@ -234,7 +241,7 @@ final class LiquidGlassInstaller {
         int paddingBottom = viewGroup.getPaddingBottom();
         ViewGroup viewGroupFindTabRow = TabBarBridge.findTabRow(viewGroup);
         int iContentBarHeight = contentBarHeight(viewGroupFindTabRow, viewGroup.getHeight() - paddingBottom);
-        liquidGlassHostLayout.setupShadow(f, isNight(context));
+        liquidGlassHostLayout.setupShadow(f);
         int iShadowPad = liquidGlassHostLayout.shadowPad();
         TabGeometrySnapshot tabGeometrySnapshot = new TabGeometrySnapshot(viewGroup, viewGroupFindTabRow);
         FrameLayout.LayoutParams layoutParams2 = new FrameLayout.LayoutParams(-1, -2, 81);
@@ -289,10 +296,12 @@ final class LiquidGlassInstaller {
                 }
                 restoreAfterFailedReparent(viewGroup2, viewGroup, liquidGlassHostLayout, iIndexOfChild, layoutParams);
                 LiquidGlassModule.logErr("could not size the floating tab bar", th2);
+                HostDiagnostics.record(viewGroup, DiagnosticEvent.INSTALL);
             }
         } catch (Throwable th4) {
             restoreAfterFailedReparent(viewGroup2, viewGroup, liquidGlassHostLayout, iIndexOfChild, layoutParams);
             LiquidGlassModule.logErr("could not reparent the stock tab bar", th4);
+            HostDiagnostics.record(viewGroup, DiagnosticEvent.INSTALL);
         }
     }
 
@@ -316,8 +325,15 @@ final class LiquidGlassInstaller {
             }
             this.done = true;
             this.val$host.getViewTreeObserver().removeOnGlobalLayoutListener(this);
+            if (this.val$host != sHostRef.get()) return;
             this.val$host.attach();
-            LiquidGlassInstaller.syncDropletSize(TabBarBridge.currentIndex(this.val$tabView));
+            HostDiagnostics.record(this.val$tabView, DiagnosticEvent.ATTACHED);
+            int initial = LiquidGlassModule.app() == HostApp.WECHAT
+                    ? visibleTabSelection(sTabRowRef.get()) : TabBarBridge.currentIndex(this.val$tabView);
+            syncDropletSize(initial);
+            if (LiquidGlassModule.app() == HostApp.WECHAT && initial >= 0 && sDrag != null) {
+                sDrag.animateToIndex(initial, true);
+            }
             LiquidGlassInstaller.extendPagesToBottom(this.val$backdrop);
             this.val$host.postDelayed(new LiquidGlassInstaller$2$$ExternalSyntheticLambda0(this.val$backdrop), 500L);
             LiquidGlassModule.log(4, "liquid glass installed: hostW=" + this.val$host.getWidth() + " hostH=" + this.val$host.getHeight() + " barH=" + this.val$tabView.getHeight() + " children=" + this.val$host.getChildCount());
@@ -1275,6 +1291,10 @@ final class LiquidGlassInstaller {
 
     private static int visibleTabSelection(ViewGroup viewGroup) {
         ViewGroup viewGroup2 = sPagerRef.get();
+        if (LiquidGlassModule.app() == HostApp.WECHAT) {
+            int nativeSlot = TabBarBridge.weChatSlot(sTabViewRef.get(), viewGroup);
+            if (nativeSlot >= 0) return nativeSlot;
+        }
         int iPageSlot = TabBarBridge.pageSlot(viewGroup2, viewGroup);
         if (LiquidGlassModule.app() == HostApp.WECHAT) {
             int iWeChatVisiblePage = TabBarBridge.weChatVisiblePage(viewGroup2, viewGroup);
@@ -1647,6 +1667,7 @@ final class LiquidGlassInstaller {
             LiquidGlassModule.log(4, "renderer=KernelSU-style glass (saturation+blur" + (liquidGlassPanel.hasLens() ? "+SDF refraction)" : ", no lens)") + " drag=" + (viewGroup2 != null));
         } catch (Throwable th) {
             LiquidGlassModule.logErr("glass renderer unavailable", th);
+            HostDiagnostics.record(liquidGlassHostLayout, DiagnosticEvent.RENDER);
         }
     }
 
@@ -1702,11 +1723,14 @@ final class LiquidGlassInstaller {
 
     static /* synthetic */ void lambda$onTabChanged$14(View view, int i) {
         if (!GlassConfig.floatingTabs || !view.isAttachedToWindow()) return;
+        Activity activity = sActivityRef.get();
+        if (activity != null && view.getRootView() != activity.getWindow().getDecorView()) return;
         try {
             install((ViewGroup) view);
             syncDropletSize(resolveTabSlot(i));
         } catch (Throwable th) {
             LiquidGlassModule.logErr("install from setTo failed", th);
+            HostDiagnostics.record(view, DiagnosticEvent.INSTALL);
         }
     }
 

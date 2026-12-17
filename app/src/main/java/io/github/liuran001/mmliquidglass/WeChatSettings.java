@@ -61,6 +61,7 @@ final class WeChatSettings implements ViewTreeObserver.OnGlobalLayoutListener, V
                 TextView text = child.findViewById(android.R.id.title);
                 if (text == null || !match.contentEquals(text.getText())) continue;
                 if (candidate != null) {
+                    HostDiagnostics.record(list, DiagnosticEvent.SETTINGS_ERROR);
                     dispose();
                     return;
                 }
@@ -79,16 +80,18 @@ final class WeChatSettings implements ViewTreeObserver.OnGlobalLayoutListener, V
                 add(group, title, sample, HostSettings.CHAT, GlassConfig.FLOATING_CHAT, GlassConfig.floatingChat);
             } else {
                 add(group, title, sample, HostSettings.TABS, GlassConfig.FLOATING_TABS, GlassConfig.floatingTabs);
-                add(group, title, sample, HostSettings.BLACK, GlassConfig.BLACK_TABS, GlassConfig.blackTabs);
+                add(group, title, sample, HostSettings.COLOR, null, false);
                 enableColor(group, GlassConfig.floatingTabs);
             }
             candidate.addView(group, -1, -2);
             anchor = candidate;
             panel = group;
+            if (!chat) HostDiagnostics.record(list, DiagnosticEvent.SETTINGS);
             LiquidGlassModule.log(4, "WeChat native rows added: " + match);
         } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
             dispose();
             LiquidGlassModule.logErr("WeChat settings unavailable", e);
+            HostDiagnostics.record(list, DiagnosticEvent.SETTINGS_ERROR);
         }
     }
 
@@ -139,6 +142,22 @@ final class WeChatSettings implements ViewTreeObserver.OnGlobalLayoutListener, V
         title.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         row.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
 
+        if (key == null) {
+            TextView value = new TextView(context);
+            value.setTextColor(source.getTextColors());
+            value.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            row.addView(value);
+            Runnable refresh = () -> {
+                String summary = TabTint.label(GlassConfig.tabColor) + "  ›";
+                value.setText(summary);
+                row.setContentDescription(label + "，" + TabTint.label(GlassConfig.tabColor));
+            };
+            refresh.run();
+            row.setFocusable(true);
+            row.setOnClickListener(v -> TabColorPicker.open(v, refresh));
+            group.addView(row, -1, -2);
+            return;
+        }
         Class<?> type = sample.getClass();
         View toggle = (View) type.getConstructor(Context.class).newInstance(context);
         type.getMethod("setCheck", boolean.class).invoke(toggle, initial);

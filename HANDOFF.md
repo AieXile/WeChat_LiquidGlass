@@ -105,6 +105,6 @@ QQ 复用 `com.tencent.mobileqq.widget.listitem.QUIListItemAdapter.q: java.util.
 # 2. 使用测试签名密钥重签并覆盖安装（示例路径）
 copy app\build\outputs\apk\debug\app-debug.apk app\build\outputs\apk\debug\app-debug-signed.apk
 apksigner sign --ks ..\liquidglass-chat\work\chat-test.keystore --ks-pass pass:android --ks-key-alias chat-test --key-pass pass:android app\build\outputs\apk\debug\app-debug-signed.apk
-adb -s DEVICE_SERIAL install -r app\build\outputs\apk\debug\app-debug-signed.apk
-adb -s DEVICE_SERIAL shell am force-stop com.tencent.mm
+adb install -r app\build\outputs\apk\debug\app-debug-signed.apk
+adb shell am force-stop com.tencent.mm
 ```

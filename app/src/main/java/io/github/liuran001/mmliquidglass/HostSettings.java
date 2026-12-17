@@ -10,7 +10,7 @@ final class HostSettings {
     private static final String QQ_PAGE = "com.tencent.mobileqq.activity.QPublicFragmentActivity";
     private static final String QQ_FRAGMENT = "com.tencent.mobileqq.fragment.BottomTabSetting.NewBottomTabSettingFragment";
     static final String TABS = "首页悬浮底栏";
-    static final String BLACK = "底栏图标和文字变黑";
+    static final String COLOR = "底栏图标和文字颜色";
     static final String CHAT = "聊天悬浮输入栏";
 
     private HostSettings() {}
@@ -46,8 +46,10 @@ final class HostSettings {
                 }
             }
             if (attempt < 5) root.postDelayed(() -> attach(activity, root, app, attempt + 1), 140);
+            else if (!wx) HostDiagnostics.record(root, DiagnosticEvent.SETTINGS_ERROR);
         } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
             LiquidGlassModule.logErr("native settings unavailable: " + app, e);
+            HostDiagnostics.record(root, DiagnosticEvent.SETTINGS_ERROR);
         }
     }
 
@@ -65,7 +67,6 @@ final class HostSettings {
 
     static void change(String key, boolean value) {
         GlassConfig.save(key, value);
-        if (GlassConfig.BLACK_TABS.equals(key)) LiquidGlassInstaller.invalidateAppearance();
         if (GlassConfig.FLOATING_CHAT.equals(key) && !value) WeChatComposer.stopWatching();
         LiquidGlassModule.log(4, "native settings " + key + "=" + value);
     }

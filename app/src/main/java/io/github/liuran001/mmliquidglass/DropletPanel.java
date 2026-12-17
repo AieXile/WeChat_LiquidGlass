@@ -192,7 +192,7 @@ final class DropletPanel extends View {
     void setTheme(boolean z) {
         this.mNight = z;
         this.mPillSurface.setColor(GlassMaterial.surfaceColor(z));
-        this.mWash.setColor(z ? 452984831 : 436207616);
+        this.mWash.setColor(z ? 0x1affffff : 0x1a000000);
         invalidate();
     }
 

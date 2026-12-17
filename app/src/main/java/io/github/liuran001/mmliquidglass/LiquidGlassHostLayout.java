@@ -52,6 +52,7 @@ final class LiquidGlassHostLayout extends FrameLayout {
     private boolean mCapturing;
     private float mCornerRadius;
     private boolean mDarkMode;
+    private boolean mSettingsPreview;
     private final float mDensity;
     private DragHandler mDragHandler;
     private float mGestureDownX;
@@ -139,6 +140,11 @@ final class LiquidGlassHostLayout extends FrameLayout {
         invalidate();
     }
 
+    void setSettingsPreview() {
+        mSettingsPreview = true;
+        setTabHighlight(0, 0, 0f);
+    }
+
     void setIndicator(DropletPanel dropletPanel) {
         this.mIndicator = dropletPanel;
         setChildrenDrawingOrderEnabled(true);
@@ -176,12 +182,12 @@ final class LiquidGlassHostLayout extends FrameLayout {
         invalidate();
     }
 
-    void setupShadow(float f, boolean z) {
+    void setupShadow(float f) {
         int iRound = Math.round(14.0f * f);
         this.mShadowPad = iRound;
         setPadding(iRound, iRound, iRound, iRound);
         this.mShadowPaint.setColor(-16777216);
-        this.mShadowPaint.setShadowLayer(10.0f * f, 0.0f, f * 2.0f, z ? 855638016 : 436207616);
+        this.mShadowPaint.setShadowLayer(10.0f * f, 0.0f, f * 2.0f, mDarkMode ? 0x33000000 : 0x1a000000);
         invalidate();
     }
 
@@ -564,6 +570,7 @@ final class LiquidGlassHostLayout extends FrameLayout {
                 glassTuner.onTheme(zResolveDark);
             }
             setupPaints();
+            setupShadow(mDensity);
             invalidate();
             LiquidGlassModule.log(4, "theme switched: dark=" + this.mDarkMode);
         }
@@ -580,7 +587,7 @@ final class LiquidGlassHostLayout extends FrameLayout {
     @Override // android.view.ViewGroup
     protected boolean drawChild(Canvas canvas, View view, long j) {
         boolean zDrawChild;
-        if (view != this.mBar || (this.mActiveTab < 0 && !GlassConfig.blackTabs)) {
+        if (view != this.mBar || (this.mActiveTab < 0 && !mDarkMode && GlassConfig.tabColor == TabTint.ORIGINAL)) {
             return super.drawChild(canvas, view, j);
         }
         ViewGroup viewGroupFindTabRow = TabBarBridge.findTabRow(this.mBar);
@@ -620,24 +627,28 @@ final class LiquidGlassHostLayout extends FrameLayout {
         boolean z3;
         ViewGroup viewGroup2 = viewGroup;
         HostApp hostAppApp = LiquidGlassModule.app();
-        boolean z4 = GlassConfig.blackTabs;
+        int tint = GlassConfig.tabColor;
+        boolean custom = tint != TabTint.ORIGINAL;
+        if (mDarkMode) tint = TabTint.nightInk(tint);
         float f = hostAppApp == HostApp.WECHAT ? 0.82f : 0.35f;
         if (this.mSelectionInDroplet && hostAppApp == HostApp.WECHAT) {
             f = 0.55f;
         }
-        float f2 = f;
-        this.mSelectionPaint.setColorFilter(z4 ? TabColors.black(hostAppApp) : TabColors.NEUTRAL);
+        float f2 = mDarkMode ? (custom ? .88f : .78f) : custom && hostAppApp == HostApp.QQ ? .78f : f;
+        this.mSelectionPaint.setColorFilter(custom || mDarkMode
+                ? TabColors.tint(tint, false) : TabColors.NEUTRAL);
         int iSave = canvas.save();
         canvas.clipOutPath(this.mBadgeExclusions);
         if (viewGroup2 == null || this.mActiveTab < 0) {
             this.mSelectionPaint.setAlpha(255);
             zDrawTabPass = drawTabPass(canvas, j, z, this.mSelectionPaint);
         } else {
-            int iSelectedIndex = -1;
+            int iSelectedIndex = hostAppApp == HostApp.QQ ? TabBarBridge.selectedIndex(viewGroup) : -1;
+            if (hostAppApp == HostApp.QQ && iSelectedIndex < 0 && !mSettingsPreview) iSelectedIndex = this.mActiveTab;
             boolean z5 = false;
-            if (!z4) {
-                iSelectedIndex = hostAppApp == HostApp.QQ ? TabBarBridge.selectedIndex(viewGroup) : -1;
-                int iAccentColour = this.mIndicator.accentColour(viewGroup2);
+            if (!custom) {
+                int iAccentColour = this.mIndicator == null ? 0xff0099ff : this.mIndicator.accentColour(viewGroup2);
+                if (mDarkMode) iAccentColour = TabTint.nightInk(iAccentColour);
                 if (iAccentColour != this.mAccentColor || this.mAccentPaint.getColorFilter() == null) {
                     this.mAccentColor = iAccentColour;
                     this.mAccentPaint.setColorFilter(new LightingColorFilter(0, iAccentColour));
@@ -662,10 +673,11 @@ final class LiquidGlassHostLayout extends FrameLayout {
                         float fTabProximity = DropletDragController.tabProximity(this.mTabPosition, i2);
                         this.mSelectionPaint.setAlpha(z7 ? 255 : Math.round((f2 + ((1.0f - f2) * fTabProximity)) * 255.0f));
                         Paint paint = this.mSelectionPaint;
-                        if (z2 && z7 && z4) {
-                            this.mPreviewPaint.setColorFilter(TabColors.black(hostAppApp));
+                        if (custom && i2 == i) {
+                            this.mPreviewPaint.setColorFilter(TabColors.tint(tint, true));
+                            this.mPreviewPaint.setAlpha(this.mSelectionPaint.getAlpha());
                             paint = this.mPreviewPaint;
-                        } else if (z7 && !z4) {
+                        } else if (z7 && !custom) {
                             paint = i2 == i ? null : this.mAccentPaint;
                         }
                         Paint paint2 = paint;

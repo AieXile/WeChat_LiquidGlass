@@ -13,7 +13,8 @@ final class GlassConfig {
     static final String MODULE_PREFS = "appearance";
     private static final String PREFS = "wx_liquid_glass_cfg";
     static volatile int barOffsetDp = 18;
-    static volatile boolean blackTabs;
+    private static final String TAB_COLOR = "tab_color";
+    static volatile int tabColor;
     static volatile boolean floatingTabs = true;
     static volatile boolean floatingChat = true;
     private static boolean defaultBlack;
@@ -30,7 +31,7 @@ final class GlassConfig {
             barOffsetDp = local.getInt("barOffsetDp", barOffsetDp);
             floatingTabs = local.getBoolean(FLOATING_TABS, true);
             floatingChat = local.getBoolean(FLOATING_CHAT, true);
-            blackTabs = local.getBoolean(BLACK_TABS, defaultBlack);
+            readColor();
         } catch (Throwable th) {
             LiquidGlassModule.logErr("config load failed", th);
         }
@@ -38,13 +39,25 @@ final class GlassConfig {
 
     static synchronized void setDefaultBlack(boolean value) {
         defaultBlack = value;
-        if (local == null || !local.contains(BLACK_TABS)) blackTabs = value;
+        readColor();
+    }
+
+    private static void readColor() {
+        boolean black = local == null ? defaultBlack : local.getBoolean(BLACK_TABS, defaultBlack);
+        tabColor = local != null && local.contains(TAB_COLOR)
+                ? TabTint.resolve(local.getInt(TAB_COLOR, 0), black)
+                : black ? TabTint.BLACK : TabTint.ORIGINAL;
+    }
+
+    static synchronized void saveColor(int color) {
+        if (local == null) return;
+        local.edit().putInt(TAB_COLOR, color).apply();
+        tabColor = color;
     }
 
     static synchronized void save(String key, boolean value) {
         local.edit().putBoolean(key, value).apply();
         if (FLOATING_TABS.equals(key)) floatingTabs = value;
         if (FLOATING_CHAT.equals(key)) floatingChat = value;
-        if (BLACK_TABS.equals(key)) blackTabs = value;
     }
 }

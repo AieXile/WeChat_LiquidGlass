@@ -18,7 +18,7 @@ final class GlassMaterial {
     private static final float SATURATION = 1.5f;
 
     static int surfaceColor(boolean z) {
-        return z ? 1712460306 : 1727724282;
+        return z ? 0x66121212 : 0x66fafafa;
     }
 
     private GlassMaterial() {
