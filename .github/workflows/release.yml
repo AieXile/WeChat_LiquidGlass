@@ -1,0 +1,91 @@
+name: Android Release
+
+on:
+  push:
+    tags: ['v*.*.*']
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Validate version tag
+        shell: bash
+        run: |
+          [[ "$GITHUB_REF_NAME" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || {
+            echo "::error::Expected a version tag such as v0.2.4"
+            exit 1
+          }
+          echo "VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
+          # The last test build used 17. Reruns retain their original run number.
+          echo "CODE=$((17 + GITHUB_RUN_NUMBER))" >> "$GITHUB_ENV"
+          echo "APK=WeChat_LiquidGlass-$GITHUB_REF_NAME.apk" >> "$GITHUB_ENV"
+
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Install Android SDK packages
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.0" "build-tools;36.0.0"
+          echo "$ANDROID_HOME/build-tools/36.0.0" >> "$GITHUB_PATH"
+
+      - name: Run compatibility tests and build release
+        run: |
+          src=app/src/main/java/io/github/liuran001/mmliquidglass
+          javac -d build/test-compat "$src/MemberResolver.java" "$src/TabGeometry.java" tools/CompatibilityTest.java
+          java -ea -cp build/test-compat io.github.liuran001.mmliquidglass.CompatibilityTest
+          bash ./gradlew --no-daemon :app:assembleRelease :app:lintRelease \
+            -PreleaseVersion="$VERSION" -PreleaseCode="$CODE"
+
+      - name: Sign APK
+        shell: bash
+        env:
+          KEYSTORE: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          key=$(mktemp "$RUNNER_TEMP/release.XXXXXX")
+          trap 'rm -f "$key"' EXIT
+          printf '%s' "${KEYSTORE:?Missing keystore}" | base64 --decode > "$key"
+          apksigner sign --ks "$key" --ks-key-alias liquidglass \
+            --ks-pass env:PASSWORD --key-pass env:PASSWORD --v4-signing-enabled false \
+            --out "$APK" app/build/outputs/apk/release/app-release-unsigned.apk
+
+      - name: Verify release APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          cert=f80b9057306e975c4666783f6b7d55487752c0a83b1c2994e906b2ce9ba4f11d
+          apksigner verify --print-certs "$APK" | grep -Fx "Signer #1 certificate SHA-256 digest: $cert"
+          zipalign -c -P 16 4 "$APK"
+          manifest=$(aapt2 dump badging "$APK")
+          grep -F "package: name='io.github.liuran001.mmliquidglass' versionCode='$CODE' versionName='$VERSION'" <<< "$manifest"
+          if grep -q '^application-debuggable' <<< "$manifest"; then exit 1; fi
+          for name in java_init.list module.prop module.scope scope.list; do
+            entry="META-INF/xposed/$name"
+            unzip -p "$APK" "$entry" | cmp - "app/src/main/resources/$entry"
+          done
+          sha256sum "$APK" > "$APK.sha256"
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          notes="release-notes/$GITHUB_REF_NAME.md"
+          args=(--generate-notes)
+          if [[ -f "$notes" ]]; then args=(--notes-file "$notes"); fi
+          gh release create "$GITHUB_REF_NAME" "$APK" "$APK.sha256" \
+            --verify-tag --title "LiquidGlass $GITHUB_REF_NAME" "${args[@]}"

@@ -10,8 +10,8 @@ android {
         applicationId = "io.github.liuran001.mmliquidglass"
         minSdk = 26
         targetSdk = 34
-        versionCode = 17
-        versionName = "0.2.3-backdrop.11"
+        versionCode = providers.gradleProperty("releaseCode").map { it.toInt() }.orElse(18).get()
+        versionName = providers.gradleProperty("releaseVersion").orElse("0.2.4").get()
     }
 
     compileOptions {

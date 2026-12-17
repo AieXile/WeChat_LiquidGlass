@@ -1,4 +1,4 @@
-# LiquidGlass 0.2.3-backdrop.11
+# LiquidGlass
 
 这是从 `LiquidGlass-v0.2.3-backdrop.11.apk` 恢复的可编辑 Java 工程。使用标准 Gradle Wrapper 和 Android application 模块，包含原版微信、QQ 底栏玻璃效果、微信聊天输入栏及模块设置页。
 
@@ -25,6 +25,23 @@
 - APK 位于 `app/build/outputs/apk/debug/app-debug.apk`。
 - Lint 报告位于 `app/build/reports/lint-results-debug.html`。
 - 源码位于 `app/src/main/java`，字符串位于 `app/src/main/res`，LSPosed 元数据位于 `app/src/main/resources/META-INF/xposed`。
+
+## 发布正式版
+
+从 [GitHub Releases](https://github.com/AieXile/WeChat_LiquidGlass/releases/latest) 下载签名 APK。首次由测试版切换到正式版需要卸载旧模块，重新安装并确认 LSPosed 作用域。无需卸载微信或 QQ。
+
+将待发布提交推到主分支后，为该提交推送形如 `v主版本.次版本.修订号` 的新标签。例如发布下一个版本时执行
+
+```bash
+git tag -a v0.2.5 -m "LiquidGlass v0.2.5"
+git push origin refs/tags/v0.2.5
+```
+
+[Android Release](.github/workflows/release.yml) 使用去掉 `v` 的标签作为版本名，版本号为 17 加该工作流的运行序号。首次发布为 `0.2.4`（18），重新运行同一次构建会保留版本号。普通分支推送不会发布。
+
+工作流运行兼容性测试和 Release Lint，构建并签名，核验证书、清单、对齐和 LSPosed 元数据，最后发布 APK 及 SHA-256 文件。可在打标签前添加 `release-notes/v0.2.5.md` 等同名说明文件，缺省使用 GitHub 自动生成的说明。
+
+仓库 Actions Secrets 中的 `RELEASE_KEYSTORE_BASE64` 保存 Base64 编码的 PKCS#12 签名库，`RELEASE_KEYSTORE_PASSWORD` 为库和密钥共用的密码，别名为 `liquidglass`。请单独备份签名库和密码，保留同一正式证书以支持覆盖升级。
 
 ## 基线与验证
 
