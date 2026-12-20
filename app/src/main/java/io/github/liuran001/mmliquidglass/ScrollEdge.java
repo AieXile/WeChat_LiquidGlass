@@ -10,18 +10,22 @@ import android.view.animation.Animation;
 final class ScrollEdge {
     private final View bar, wallpaper;
     private final View decor;
-    // Only the window overlay sits above android.R.id.statusBarBackground.
-    private boolean statusVisible, moving;
+    private View statusHost, statusBackground;
+    private boolean moving;
     private final float[] translation = new float[2];
     private final android.graphics.drawable.Drawable status = new android.graphics.drawable.Drawable() {
         @Override public void draw(Canvas canvas) {
-            if (!statusVisible || !canvas.isHardwareAccelerated() || !bar.isShown() || failed || !raw.hasDisplayList()) return;
+            if (statusHost == null || !canvas.isHardwareAccelerated() || !bar.isShown() || failed || !raw.hasDisplayList()) return;
             // SwipeBackLayout advances its scroll after pre-draw. Sample the
             // toolbar again here to avoid showing the previous frame's offset.
             bar.getLocationInWindow(pos);
             if (moving && !readTranslation()) return;
             int save = canvas.save();
             if (moving) canvas.translate(translation[0], translation[1]);
+            if (statusHost != decor) {
+                statusHost.getLocationInWindow(origin);
+                canvas.translate(-origin[0], -origin[1]);
+            }
             canvas.translate(pos[0], pos[1]);
             paintStatus(canvas);
             canvas.restoreToCount(save);
@@ -74,26 +78,41 @@ final class ScrollEdge {
         return true;
     }
 
-    private boolean canShowStatus() {
+    // The viewer attaches a few frames before Android hides its solid bar.
+    // Keep covering that bar until the preview can actually draw behind it.
+    private boolean systemBarVisible() {
+        if (statusBackground == null || statusBackground.getParent() != decor) {
+            statusBackground = decor.findViewById(android.R.id.statusBarBackground);
+        }
+        return statusBackground != null && statusBackground.getVisibility() == View.VISIBLE
+                && statusBackground.getAlpha() > 0f;
+    }
+
+    private View statusTarget() {
         boolean wasMoving = moving;
         boolean scrollPending = false;
+        // Normally we must draw above android.R.id.statusBarBackground. While
+        // the viewer is present, let WeChat composite it over the chat strip.
+        View target = decor;
         moving = false;
         for (View v = bar; v != decor && v.getParent() instanceof View; v = (View) v.getParent()) {
-            if (v.getVisibility() != View.VISIBLE || v.getAlpha() <= 0f) return false;
+            if (v.getVisibility() != View.VISIBLE || v.getAlpha() <= 0f) return null;
+            if (v.getClass().getName().equals("com.tencent.mm.ui.tools.TestTimeForChatting")
+                    && WeChatLayout.coveredByPreview(v) && !systemBarVisible()) target = v;
             Animation motion = v.getAnimation();
             if (motion != null && !motion.hasEnded()) moving = true;
             if (v.isDirty() && v.getClass().getName().endsWith(".SwipeBackLayout")) scrollPending = true;
         }
         // Re-record the overlay on the last frame too, clearing its old offset.
         if (moving || wasMoving || scrollPending) status.invalidateSelf();
-        return bar.isShown();
+        return bar.isShown() ? target : null;
     }
 
-    private void showStatus(boolean visible) {
-        if (statusVisible == visible) return;
-        statusVisible = visible;
-        if (visible) decor.getOverlay().add(status);
-        else decor.getOverlay().remove(status);
+    private void setStatusHost(View target) {
+        if (statusHost == target) return;
+        if (statusHost != null) statusHost.getOverlay().remove(status);
+        statusHost = target;
+        if (target != null) target.getOverlay().add(status);
     }
 
     boolean changed() {
@@ -107,7 +126,7 @@ final class ScrollEdge {
             status.setBounds(x, y - yInset, x + bar.getWidth(), y);
             status.invalidateSelf();
         }
-        showStatus(yInset > 0 && bar.getWidth() > 0 && canShowStatus());
+        setStatusHost(yInset > 0 && bar.getWidth() > 0 ? statusTarget() : null);
         if (statusHeight != yInset) dirty = true;
         if (bar.getWidth() != width || bar.getHeight() != height || (wallpaper != null && wallpaper.isDirty())) dirty = true;
         if (messages != null) {
@@ -142,7 +161,7 @@ final class ScrollEdge {
     }
 
     void detach() {
-        showStatus(false);
+        setStatusHost(null);
     }
 
     private void paintStatus(Canvas c) {

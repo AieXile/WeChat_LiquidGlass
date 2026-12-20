@@ -14,6 +14,22 @@ final class WeChatLayout {
         return (v.getResources().getConfiguration().uiMode & 48) == 32;
     }
 
+    // LauncherUI keeps the chat visible underneath its full-screen media viewer.
+    // Check only siblings drawn above the chat, including ones added after attach.
+    static boolean coveredByPreview(View chat) {
+        if (!(chat.getParent() instanceof ViewGroup)) return false;
+        ViewGroup host = (ViewGroup) chat.getParent();
+        for (int i = host.getChildCount() - 1; i >= 0; i--) {
+            View layer = host.getChildAt(i);
+            if (layer == chat) break;
+            if (layer.getVisibility() == View.VISIBLE && layer.getAlpha() > 0f
+                    && layer.getClass().getName().equals("com.tencent.mm.ui.vas.launcher.VASRootLayout")) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     // The same child is sve / sw9 / sxq on CN 3200 / 3220 / 3240. Match the
     // sibling of the speech controls, not an id that also exists on other pages.
     static View speechFade(View field, View input) {
