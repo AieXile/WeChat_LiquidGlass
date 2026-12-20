@@ -2,7 +2,10 @@
 
 LiquidGlass 是一款 Android LSPosed 模块，为微信和 QQ 添加悬浮玻璃底栏。微信还支持圆角分组卡片、悬浮聊天顶栏和输入栏。首页和聊天页的效果可以分别开启。
 
-**[下载正式版 APK](https://github.com/AieXile/WeChat_LiquidGlass/releases/latest) · [版本记录](https://github.com/AieXile/WeChat_LiquidGlass/releases)**
+**[下载正式版 APK](https://github.com/AieXile/WeChat_LiquidGlass/releases/latest) · [LSPosed 模块仓库](https://github.com/Xposed-Modules-Repo/io.github.aiexile.liquidglass) · [版本记录](https://github.com/AieXile/WeChat_LiquidGlass/releases)**
+
+> **从 v0.2.5 或旧测试版迁移**
+> v0.2.6 起统一使用新包名 `io.github.aiexile.liquidglass`，需要单独安装。先在 LSPosed 停用旧模块，安装并打开新版，再为新版勾选微信或 QQ，完全退出并重新打开对应应用。请重新设置开关和颜色，避免同时启用两个版本。确认正常后可卸载旧模块，无需卸载微信或 QQ。
 
 > [!WARNING]
 > **仅供学习、研究和个人测试。** 本项目与腾讯、微信、QQ 及 Apple 均无官方关联。模块通过 LSPosed 在应用进程中修改界面，可能触发账号风控，存在功能受限或封号风险。请勿使用主账号测试。
@@ -29,7 +32,7 @@ LiquidGlass 是一款 Android LSPosed 模块，为微信和 QQ 添加悬浮玻�
 
 ## 相比 v0.2.5 有哪些变化？
 
-以下改动已合入 `main` 分支。上方下载链接指向正式版，具体功能以对应版本的发布说明为准。
+v0.2.6 起，GitHub 和 LSPosed 模块仓库提供相同的签名 APK。
 
 | 位置 | 新增与改进 |
 | --- | --- |
@@ -85,7 +88,7 @@ LiquidGlass 是一款 Android LSPosed 模块，为微信和 QQ 添加悬浮玻�
 
 **怎么更新？**
 
-模块首页每 6 小时至多自动向 GitHub 查询一次正式版，也可在「关于项目」右上角手动检查。更新需要自行下载安装。若从测试版换到正式版时提示签名冲突，只卸载旧的 LiquidGlass 模块，安装后重新确认作用域。保留微信和 QQ。
+模块首页每 6 小时至多自动向 GitHub 查询一次正式版，也可在「关于项目」右上角手动检查。更新需要自行下载安装。从旧包名迁移时，请按页首说明重新启用新版。
 
 ## 源码与许可
 

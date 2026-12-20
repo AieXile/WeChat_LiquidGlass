@@ -14,7 +14,7 @@ final class HostDiagnostics {
     private static final HashMap<String, DiagnosticEvent> last = new HashMap<>();
     private static int lastColor;
     private static boolean lastTabs, lastChat;
-    private static final Uri URI = Uri.parse("content://io.github.liuran001.mmliquidglass.diagnostics");
+    private static final Uri URI = Uri.parse("content://" + BuildConfig.APPLICATION_ID + ".diagnostics");
     static volatile int hooks, candidates = -1;
 
     private HostDiagnostics() {}

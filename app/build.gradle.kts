@@ -9,12 +9,14 @@ android {
     }
 
     defaultConfig {
-        applicationId = "io.github.liuran001.mmliquidglass"
+        applicationId = "io.github.aiexile.liquidglass"
         minSdk = 26
         targetSdk = 34
-        versionCode = providers.gradleProperty("releaseCode").map { it.toInt() }.orElse(19).get()
-        versionName = providers.gradleProperty("releaseVersion").orElse("0.2.5").get()
+        versionCode = providers.gradleProperty("releaseCode").map { it.toInt() }.orElse(20).get()
+        versionName = providers.gradleProperty("releaseVersion").orElse("0.2.6").get()
     }
+
+    buildFeatures { buildConfig = true }
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_11

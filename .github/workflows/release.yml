@@ -72,8 +72,12 @@ jobs:
           apksigner verify --print-certs "$APK" | grep -Fx "Signer #1 certificate SHA-256 digest: $cert"
           zipalign -c -P 16 4 "$APK"
           manifest=$(aapt2 dump badging "$APK")
-          grep -F "package: name='io.github.liuran001.mmliquidglass' versionCode='$CODE' versionName='$VERSION'" <<< "$manifest"
+          grep -F "package: name='io.github.aiexile.liquidglass' versionCode='$CODE' versionName='$VERSION'" <<< "$manifest"
           if grep -q '^application-debuggable' <<< "$manifest"; then exit 1; fi
+          tree=$(aapt2 dump xmltree --file AndroidManifest.xml "$APK")
+          for provider in diagnostics XposedService; do
+            grep -F "io.github.aiexile.liquidglass.$provider" <<< "$tree"
+          done
           for name in java_init.list module.prop module.scope scope.list; do
             entry="META-INF/xposed/$name"
             unzip -p "$APK" "$entry" | cmp - "app/src/main/resources/$entry"

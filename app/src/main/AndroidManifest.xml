@@ -23,7 +23,7 @@
         </activity>
         <provider
             android:name="io.github.libxposed.service.XposedProvider"
-            android:authorities="io.github.liuran001.mmliquidglass.XposedService"
+            android:authorities="${applicationId}.XposedService"
             android:exported="true" />
     </application>
 </manifest>
