@@ -39,13 +39,13 @@ jobs:
 
       - name: Install Android SDK packages
         run: |
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.0" "build-tools;36.0.0"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.2" "build-tools;36.0.0"
           echo "$ANDROID_HOME/build-tools/36.0.0" >> "$GITHUB_PATH"
 
       - name: Run compatibility tests and build release
         run: |
           src=app/src/main/java/io/github/liuran001/mmliquidglass
-          javac -d build/test-compat "$src/MemberResolver.java" "$src/TabGeometry.java" "$src/TabTint.java" "$src/DiagnosticEvent.java" "$src/ReleaseVersion.java" "$src/ComposerMorph.java" app/src/test/java/io/github/liuran001/mmliquidglass/CompatibilityTest.java
+          javac -d build/test-compat "$src/MemberResolver.java" "$src/TabGeometry.java" "$src/TabTint.java" "$src/DiagnosticEvent.java" "$src/ReleaseVersion.java" "$src/ComposerMorph.java" "$src/WeChatPreferences.java" "$src/ChatHeaderGeometry.java" "$src/ChatViewportGeometry.java" app/src/test/java/io/github/liuran001/mmliquidglass/CompatibilityTest.java
           java -ea -cp build/test-compat io.github.liuran001.mmliquidglass.CompatibilityTest
           bash ./gradlew --no-daemon :app:assembleRelease :app:lintRelease \
             -PreleaseVersion="$VERSION" -PreleaseCode="$CODE"

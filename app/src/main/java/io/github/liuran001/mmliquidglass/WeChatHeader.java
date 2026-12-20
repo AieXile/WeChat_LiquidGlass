@@ -9,6 +9,7 @@ import android.view.ViewGroup;
 import android.view.ViewTreeObserver;
 import android.widget.ImageView;
 import android.widget.RelativeLayout;
+import android.widget.TextView;
 import java.util.ArrayList;
 
 // Observe the native RelativeLayout's dispatch. It still owns focus, click and long press.
@@ -18,6 +19,7 @@ final class WeChatHeader extends Drawable implements View.OnAttachStateChangeLis
     private final ViewGroup bar;
     private final View actions;
     private final View up;
+    private final View arrow, unread;
     private final Drawable original;
     private final int left, right, visibility;
     private final float dp;
@@ -28,7 +30,7 @@ final class WeChatHeader extends Drawable implements View.OnAttachStateChangeLis
     private android.view.ViewOutlineProvider oldOutline;
 
     private final ScrollEdge edge;
-    private final LiquifyGlassRenderer renderer;
+    private final KyantGlassRenderer renderer;
     private final Paint glow = new Paint(Paint.ANTI_ALIAS_FLAG);
     private Button pressed;
     private long lastFrame;
@@ -42,12 +44,27 @@ final class WeChatHeader extends Drawable implements View.OnAttachStateChangeLis
         View search = actions.findViewById(WeChatLayout.id(bar, "jha"));
         View add = actions.findViewById(WeChatLayout.id(bar, "jga"));
         if (search == null || add == null || !search.isClickable() || !add.isClickable()) return;
-        new WeChatHeader((ViewGroup) bar, actions, null, search, add, null, null);
+        new WeChatHeader((ViewGroup) bar, actions, null, null, search, add, null, null);
     }
 
     static WeChatHeader chat(View root, View wallpaper, ViewGroup list) {
         if (root == null || !root.getClass().getName().equals("com.tencent.mm.pluginsdk.ui.chat.ChattingUILayout")) return null;
         View bar = root.findViewById(WeChatLayout.id(root, "cob"));
+        // Search opens a standalone ChattingUI. Its toolbar is a sibling of the
+        // content, so only consider the action bar of the nearest AppCompat host.
+        if (bar == null) {
+            for (View v = root; v.getParent() instanceof ViewGroup;) {
+                ViewGroup host = (ViewGroup) v.getParent();
+                if (host.getClass().getName().equals("androidx.appcompat.widget.ActionBarOverlayLayout")) {
+                    View container = WeChatLayout.unique(host, "androidx.appcompat.widget.ActionBarContainer");
+                    if (container != null && container.getParent() == host && container.isShown()) {
+                        bar = container.findViewById(WeChatLayout.id(root, "cob"));
+                    }
+                    break;
+                }
+                v = host;
+            }
+        }
         if (!(bar instanceof RelativeLayout) || bar.getLayoutDirection() != View.LAYOUT_DIRECTION_LTR) return null;
         View up = bar.findViewById(WeChatLayout.id(bar, "actionbar_up_indicator"));
         View more = bar.findViewById(WeChatLayout.id(bar, "fq"));
@@ -57,14 +74,17 @@ final class WeChatHeader extends Drawable implements View.OnAttachStateChangeLis
                 || !more.isShown() || !up.isShown()) return null;
         View back = up.findViewById(WeChatLayout.id(bar, "a4p"));
         if (!(back instanceof ImageView) || actions.findViewById(more.getId()) != more) return null;
-        return new WeChatHeader((ViewGroup) bar, actions, up, (View) up.getParent(), actions, wallpaper, list);
+        return new WeChatHeader((ViewGroup) bar, actions, up, back, (View) up.getParent(), actions, wallpaper, list);
     }
 
-    private WeChatHeader(ViewGroup bar, View actions, View up, View first, View second,
+    private WeChatHeader(ViewGroup bar, View actions, View up, View arrow, View first, View second,
                          View wallpaper, ViewGroup list) {
         this.bar = bar;
         this.actions = actions;
         this.up = up;
+        this.arrow = arrow;
+        View badge = up == null ? null : up.findViewById(WeChatLayout.id(bar, "osp"));
+        unread = badge instanceof TextView && badge.getParent() == up && arrow.getParent() == up ? badge : null;
         dp = bar.getResources().getDisplayMetrics().density;
         original = bar.getBackground();
         visibility = actions.getVisibility();
@@ -72,12 +92,14 @@ final class WeChatHeader extends Drawable implements View.OnAttachStateChangeLis
         left = up == null ? 0 : up.getPaddingLeft();
         right = up == null ? 0 : up.getPaddingRight();
         if (up != null) {
-            up.setPadding(left + Math.round(2 * dp), up.getPaddingTop(),
-                    right + Math.round(12 * dp), up.getPaddingBottom());
+            // Shift the chevron's ink left without changing the measured button width.
+            int inset = Math.round(1.2f * dp);
+            up.setPadding(left + inset, up.getPaddingTop(),
+                    right + Math.round(14 * dp) - inset, up.getPaddingBottom());
         }
         keys = new Button[]{new Button(first, up == null ? 0 : 14), new Button(second, up == null ? 0 : -10)};
         edge = up != null && Build.VERSION.SDK_INT >= 31 ? new ScrollEdge(bar, wallpaper, list, dp) : null;
-        renderer = up != null ? new LiquifyGlassRenderer(dp) : null;
+        renderer = up != null ? new KyantGlassRenderer(dp) : null;
         for (Button key : keys) {
             for (View v = key.target; v.getParent() instanceof ViewGroup;) {
                 ViewGroup parent = (ViewGroup) v.getParent();
@@ -135,7 +157,22 @@ final class WeChatHeader extends Drawable implements View.OnAttachStateChangeLis
             if (up == null) cx += (target.getLeft() == 0 ? 4 : -4) * dp;
             float cy = bar.getHeight() * .5f;
             float h = Math.min(cy - dp, 21.5f * dp);
-            float w = up == null ? 20 * dp : 23 * dp;
+            // Match the available height even on compact chat toolbars.
+            float w = up == null ? 20 * dp : h;
+            if (unread != null && target == keys[0].target && arrow.getWidth() > 0) {
+                // Anchor the left cap to the arrow alone. The native badge also
+                // carries a trailing margin which is not part of its visible ink.
+                cx += up.getX() + (arrow.getRight() + up.getPaddingRight() - target.getWidth()) * .5f;
+                if (unread.getVisibility() == View.VISIBLE && unread.getWidth() > 0) {
+                    float extra = ChatHeaderGeometry.extension(h, arrow.getRight(), up.getPaddingRight(),
+                            unread.getRight(), dp);
+                    cx += extra * .5f;
+                    w += extra * .5f;
+                }
+            }
+            if (base.left != cx-w || base.top != cy-h || base.right != cx+w || base.bottom != cy+h) {
+                invalidateSelf();
+            }
             base.set(cx-w,cy-h,cx+w,cy+h);
             update();
         }
@@ -251,14 +288,12 @@ final class WeChatHeader extends Drawable implements View.OnAttachStateChangeLis
         if (edge != null && c.isHardwareAccelerated()) {
             source = edge.draw(c, dark);
             pad = edge.pad;
-            if (edge.recorded) renderer.markBackdropDirty();
         }
-        renderer.beginButtons(0);
-        for (Button key : keys) {
-            if (key.target.isShown()) renderer.addButton(key.glass, key.glass.height()/2, key.lit,
-                    key.fx.glowAmount(), 0, dp);
+        for (int i = 0; i < keys.length; i++) {
+            Button key = keys[i];
+            if (key.target.isShown()) renderer.draw(c, i, KyantGlassRenderer.BUTTON, source, pad,
+                    key.glass, key.glass.height()/2, dark, 0f, key.lit, key.fx.glowAmount());
         }
-        renderer.drawButtons(c, source, pad, dark ? .15f : .87f, dp, dark);
     }
 
     boolean attached() {

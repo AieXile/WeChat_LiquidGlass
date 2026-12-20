@@ -16,8 +16,7 @@ final class WeChatLayout {
 
     // The same child is sve / sw9 / sxq on CN 3200 / 3220 / 3240. Match the
     // sibling of the speech controls, not an id that also exists on other pages.
-    static View speechFade(View field) {
-        View input = unique(field, "com.tencent.mm.pluginsdk.ui.SpeechInputLayout");
+    static View speechFade(View field, View input) {
         if (input == null) return null;
         for (View v = input; v != field && v.getParent() instanceof ViewGroup;) {
             ViewGroup parent = (ViewGroup) v.getParent();

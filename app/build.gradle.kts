@@ -4,7 +4,9 @@ plugins {
 
 android {
     namespace = "io.github.liuran001.mmliquidglass"
-    compileSdk = 37
+    compileSdk {
+        version = release(37) { minorApiLevel = 2 }
+    }
 
     defaultConfig {
         applicationId = "io.github.liuran001.mmliquidglass"
@@ -21,6 +23,15 @@ android {
 }
 
 dependencies {
+    implementation("io.github.kyant0:backdrop:2.0.2")
+    implementation("io.github.kyant0:shapes:1.2.1")
+    implementation("androidx.compose.foundation:foundation:1.13.0")
+    implementation("androidx.compose.ui:ui-graphics:1.13.0")
+    constraints {
+        implementation("androidx.core:core:1.19.1")
+        implementation("androidx.core:core-ktx:1.19.1")
+        implementation("androidx.navigationevent:navigationevent:1.1.2")
+    }
     compileOnly("io.github.libxposed:api:102.0.0")
     implementation("io.github.libxposed:service:102.0.0")
 }

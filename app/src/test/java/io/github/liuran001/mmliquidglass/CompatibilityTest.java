@@ -33,7 +33,8 @@ public final class CompatibilityTest {
         ComposerMorph motion = new ComposerMorph();
         motion.reset(!enteringVoice);
         motion.target(enteringVoice);
-        int frames = 0, crossings = 0;
+        int frames = 0, crossings = 0, toggleCrossings = 0;
+        boolean toggleJoined = false;
         boolean detached = !enteringVoice;
         float lift = 0f, recoil = 0f;
         boolean active;
@@ -44,14 +45,23 @@ public final class CompatibilityTest {
             assert motion.contraction() >= -.03f && motion.contraction() < 1.05f;
             lift = Math.max(lift, motion.liftDp());
             recoil = Math.min(recoil, motion.liftDp());
-            // At the midpoint of two facing edges the smooth minimum
-            // subtracts k/4 from half the gap. Only one neck should break.
-            float gap = 48.5f * motion.contraction() - 22f * (1f + motion.emojiScale());
-            boolean split = gap > .5f * motion.neckDp();
+            // Match the 48dp controls and 5dp gutters used in the composer.
+            float gap = 53f * motion.contraction() - motion.rightPullDp() - 24f * (1f + motion.emojiScale());
+            boolean split = !ComposerMorph.connected(gap, motion.neckDp());
+            float leftGap = 5f - motion.leftPullDp() - 24f * (motion.toggleScale() - 1f);
+            boolean joined = ComposerMorph.connected(leftGap, motion.toggleNeckDp());
+            if (joined != toggleJoined) toggleCrossings++;
+            toggleJoined = joined;
+            if (enteringVoice && frames <= .09f * rate) {
+                assert motion.liftDp() > 0 && motion.leftPullDp() > 0;
+                assert motion.rightPullDp() > 0 && motion.contraction() == 0;
+            }
             if (split != detached) crossings++;
             detached = split;
         } while (active);
         assert detached == enteringVoice && crossings == 1;
+        assert toggleCrossings == 2 && !toggleJoined;
+        assert motion.rightPullDp() == 0f && motion.leftPullDp() == 0f;
         assert lift > 8f && recoil < -.7f;
         assert motion.iconOpacity() == 1f && motion.iconOffsetDp() == 0f;
         assert motion.liftDp() == 0f && motion.neckDp() == 0f;
@@ -59,9 +69,54 @@ public final class CompatibilityTest {
     }
 
     public static void main(String[] args) throws Exception {
+        // Meizu 21, WeChat 3220. The native list starts moving only after
+        // the footer has travelled through the 202px recycling extension.
+        for (int frame = 0; frame <= 1674; frame++) {
+            int travel = Math.min(frame, 1674 - frame);
+            int nativeLift = Math.max(0, travel - 202);
+            int top = 2138 - travel + nativeLift;
+            int lift = ChatViewportGeometry.lift(travel, 202, 2340, 2138, top);
+            assert nativeLift + lift == travel;
+            assert ChatViewportGeometry.lift(travel, 202, 2340, 2600, top) == lift;
+            assert ChatViewportGeometry.lift(travel, 202, 2340, 2138, 2138) == 0;
+        }
+        assert ChatViewportGeometry.lift(837, 202, 2340, 1050, 1301) == 0;
+        assert ChatViewportGeometry.lift(837, 202, 2340, 1350, 1301) == 49;
+        assert ChatViewportGeometry.lift(837, 0, 2138, 2138, 1301) == 0;
+
+        // The 43dp circle is anchored at x=29. Changing the unread count
+        // should move only the right edge, leaving 15dp after the badge.
+        for (int density : new int[]{1, 2, 3, 4}) {
+            float radius = 21.5f * density;
+            for (int badgeWidth : new int[]{0, 20, 26, 38, 20, 0}) {
+                int end = badgeWidth == 0 ? 0 : (45 + badgeWidth) * density;
+                float extra = ChatHeaderGeometry.extension(radius, 45*density, 13*density, end, density);
+                float center = 29*density + extra/2;
+                assert center - (radius + extra/2) == 7.5f*density;
+                if (badgeWidth == 0) assert extra == 0;
+                else assert center + radius + extra/2 == end + 15*density;
+            }
+        }
+        assert WeChatPreferences.priority(true, "展示「可按住 转文字」") == 3;
+        assert WeChatPreferences.priority(true, new StringBuilder("提示「可按住 转文字」")) == 3;
+        assert WeChatPreferences.priority(true, "使用独立的发送按钮") == 2;
+        assert WeChatPreferences.priority(true, "使用听筒播放语音消息") == 1;
+        assert WeChatPreferences.priority(false, "支持横屏模式") == 1;
+        assert WeChatPreferences.priority(false, "使用独立的发送按钮") == 0;
+        assert WeChatPreferences.priority(true, "支持横屏模式") == 0;
+        assert WeChatPreferences.priority(true, "可按住 转文字") == 0;
+        assert WeChatPreferences.priority(true, null) == 0;
+
         for (int rate : new int[]{60, 90, 120, 144}) {
             checkMorph(rate, true);
             checkMorph(rate, false);
+        }
+        for (float dp : new float[]{1f, 2f, 3.04f, 4f}) {
+            assert ComposerMorph.dragReach(0, 0, dp) == 0;
+            assert !ComposerMorph.connected(5f * dp, ComposerMorph.dragReach(2f * dp, 0, dp));
+            assert ComposerMorph.connected(5f * dp, ComposerMorph.dragReach(-36f * dp, 0, dp));
+            assert ComposerMorph.connected(5f * dp, ComposerMorph.dragReach(28f * dp, 28f * dp, dp));
+            assert !ComposerMorph.connected(9f * dp, ComposerMorph.dragReach(100f * dp, 0, dp));
         }
         ComposerMorph reversed = new ComposerMorph();
         reversed.reset(false);

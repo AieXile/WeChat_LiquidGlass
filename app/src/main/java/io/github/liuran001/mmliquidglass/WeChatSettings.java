@@ -20,6 +20,7 @@ final class WeChatSettings implements ViewTreeObserver.OnGlobalLayoutListener, V
     private final boolean chat;
     private LinearLayout anchor;
     private LinearLayout panel;
+    private String selectedLabel;
 
     private WeChatSettings(ViewGroup list, boolean chat) {
         this.list = list;
@@ -52,21 +53,28 @@ final class WeChatSettings implements ViewTreeObserver.OnGlobalLayoutListener, V
     // clickable content and switch keep their own layout, listener and touch targets.
     @Override public void onGlobalLayout() {
         try {
-            String match = chat ? "展示「可按住 转文字」" : "支持横屏模式";
             LinearLayout candidate = null;
             TextView title = null;
+            int best = 0;
+            boolean ambiguous = false;
             for (int i = 0; i < list.getChildCount(); i++) {
                 View child = list.getChildAt(i);
                 if (!(child instanceof LinearLayout) || ((LinearLayout) child).getOrientation() != LinearLayout.VERTICAL) continue;
-                TextView text = child.findViewById(android.R.id.title);
-                if (text == null || !match.contentEquals(text.getText())) continue;
-                if (candidate != null) {
-                    HostDiagnostics.record(list, DiagnosticEvent.SETTINGS_ERROR);
-                    dispose();
-                    return;
-                }
+                View label = child.findViewById(android.R.id.title);
+                if (!(label instanceof TextView)) continue;
+                TextView text = (TextView) label;
+                if (selectedLabel != null && !selectedLabel.contentEquals(text.getText())) continue;
+                int priority = WeChatPreferences.priority(chat, text.getText());
+                if (priority == 0 || priority < best || HostSettings.find(child, SWITCH) == null) continue;
+                ambiguous = priority == best;
+                best = priority;
                 title = text;
                 candidate = (LinearLayout) child;
+            }
+            if (ambiguous) {
+                HostDiagnostics.record(list, DiagnosticEvent.SETTINGS_ERROR);
+                dispose();
+                return;
             }
             if (candidate == anchor && (anchor == null || panel.getParent() == anchor)) return;
             if (anchor != null) anchor.removeView(panel);
@@ -84,10 +92,12 @@ final class WeChatSettings implements ViewTreeObserver.OnGlobalLayoutListener, V
                 enableColor(group, GlassConfig.floatingTabs);
             }
             candidate.addView(group, -1, -2);
+            // Keep the chosen row stable when RecyclerView recycles other switches.
+            selectedLabel = title.getText().toString();
             anchor = candidate;
             panel = group;
             if (!chat) HostDiagnostics.record(list, DiagnosticEvent.SETTINGS);
-            LiquidGlassModule.log(4, "WeChat native rows added: " + match);
+            LiquidGlassModule.log(4, "WeChat native rows added: " + selectedLabel);
         } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
             dispose();
             LiquidGlassModule.logErr("WeChat settings unavailable", e);

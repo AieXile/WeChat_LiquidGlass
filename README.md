@@ -17,7 +17,7 @@
 
 ## 玻璃效果来自哪里？
 
-本项目沿用 [liuran001 的 WeChat-LiquidGlass](https://github.com/liuran001/WeChat-LiquidGlass) 模块基础。聊天栏的玻璃融合、折射和交互动效参考 [3bdul7akim 的 Liquify 2.0.0](https://github.com/3bdul7akim/liquify/tree/78e011c458a722d1df058d7c01d8e7f969e41cb8) 和 [Kyant0 的 AndroidLiquidGlass](https://github.com/Kyant0/AndroidLiquidGlass)，在 Android 原生 View 上用 Java 和着色器实现。感谢三位作者。
+本项目沿用 [liuran001 的 WeChat-LiquidGlass](https://github.com/liuran001/WeChat-LiquidGlass) 模块基础。微信聊天页直接依赖 [Kyant0 的 AndroidLiquidGlass](https://github.com/Kyant0/AndroidLiquidGlass) 发布的 Backdrop 2.0.2 和 Shapes 1.2.1。原生 View 负责触摸和输入，KyantLens 通过 KyantScope 连接 Backdrop 的效果作用域和 Android RenderNode。作用域适配依赖该版本的 JVM 实现，升级时需复测。圆形按钮采用 LiquidButton 的参数，输入框采用 LiquidBottomTabs 的参数。顶栏背景清晰，渐变模糊仅覆盖系统状态栏。Android 13 起支持透镜，Android 12 保留模糊，更早版本使用半透明底色。旧版融合效果参考 [Liquify 2.0.0](https://github.com/3bdul7akim/liquify/tree/78e011c458a722d1df058d7c01d8e7f969e41cb8)。
 
 **这里采用的液态玻璃方案主要还原 iOS 26 风格。** 当前没有 iOS 27 风格，也没有切换到该效果的选项。如果你想要的是 iOS 27 的液态玻璃效果，本项目目前不适合你。
 
@@ -46,6 +46,8 @@
 
 先检查作用域和应用语言。微信 8.0.80（3220）、QQ 9.3.70（16410）和 9.3.90（17090）有过真机测试。同版本的不同渠道包也可能存在差异。
 
+微信聊天顶栏、输入栏、消息菜单和设置入口已检查 8.0.71（3080）、8.0.72（3100）、8.0.74（3120）、8.0.76（3141）、8.0.77（3160）、8.0.78（3180）、8.0.79（3200）、8.0.80（3220）、8.0.81（3240）安装包的布局和方法签名。聊天进场动画和未读数字在 8.0.80 上做了真机验证，其余构建仅做静态检查。定位时参考了 [WCX 的 FloatingChatHeader](https://github.com/Johnny520/wcx/blob/dcd753c/app/src/main/java/com/Johnny/wcx/features/items/chat/FloatingChatHeader.kt) 对内嵌聊天页和独立窗口的区分。
+
 **怎么反馈问题？**
 
 先复现，再打开 LiquidGlass → 适配诊断 → 收集信息 → 查看记录。报告保存在本机，可复制或清空，包含系统、框架、作用域、应用版本、APK 指纹、控件尺寸与回调状态。诊断不采集聊天内容、账号、截图或系统日志，不自动上传。分享前请检查报告，附上操作步骤、系统主题和实际现象。
@@ -56,6 +58,6 @@
 
 ## 源码与许可
 
-使用 JDK 21、Android SDK Platform 37.0 和 Build Tools 36.0.0。在项目根目录运行 `./gradlew :app:assembleDebug`，Windows 使用 `.\gradlew.bat :app:assembleDebug`。
+使用 JDK 21、Android SDK Platform 37.2 和 Build Tools 36.0.0。在项目根目录运行 `./gradlew :app:assembleDebug`，Windows 使用 `.\gradlew.bat :app:assembleDebug`。
 
 工程从 `LiquidGlass-v0.2.3-backdrop.11.apk` 恢复。原模块采用 [MIT 许可](LICENSE)，Liquify 和 AndroidLiquidGlass 采用 Apache-2.0 许可。

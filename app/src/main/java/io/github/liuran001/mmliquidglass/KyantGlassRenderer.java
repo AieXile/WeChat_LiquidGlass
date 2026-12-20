@@ -1,0 +1,150 @@
+package io.github.liuran001.mmliquidglass;
+
+import android.annotation.TargetApi;
+import android.graphics.*;
+import android.os.Build;
+
+// The source is recorded
+// before any glass or icons, so adjacent controls never sample each other.
+final class KyantGlassRenderer {
+    static final int BUTTON = 0, BAR = 1, PANEL = 2;
+    private final float dp;
+    private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint rim = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Path clip = new Path();
+    private final ComposerContour contour = new ComposerContour();
+    private final float[] corners = new float[8];
+    private final Surface[] surfaces = new Surface[7];
+    private Paint shadow;
+    private boolean failed;
+
+    KyantGlassRenderer(float dp) {
+        this.dp = dp;
+        rim.setStyle(Paint.Style.STROKE);
+        rim.setStrokeWidth(Math.max(1f, dp));
+    }
+
+    void addControl(int slot, RectF rect, float radius, float[] light, GlassButtonInteraction fx) {
+        contour.add(slot, rect, radius, light, fx.glowAmount(), fx.dragReach(dp));
+    }
+
+    void drawComposer(Canvas canvas, RenderNode raw, int pad, ComposerMorph motion, boolean night) {
+        float left = motion.toggleNeckDp() * dp, right = motion.neckDp() * dp;
+        for (int i = contour.take(); i < ComposerContour.COUNT; i = contour.take()) {
+            int hot = contour.build(i, left, right);
+            int kind = i == 0 ? BAR : BUTTON;
+            if (contour.path.isEmpty()) {
+                draw(canvas, i, kind, raw, pad, contour.rect[i], contour.radius[i], night, 0f,
+                        contour.light[i], contour.glow[i]);
+            } else {
+                drawSurface(canvas, i, kind, raw, pad, contour.bounds, 0f, night, 0f,
+                        contour.light[hot], contour.glow[hot], contour.path);
+            }
+        }
+    }
+
+    void draw(Canvas canvas, int slot, int kind, RenderNode raw, int pad, RectF rect,
+              float radius, boolean night, float luminance, float[] light, float glow) {
+        if (rect.width() < 1 || rect.height() < 1) return;
+        float w = rect.width(), h = rect.height();
+        float r = Math.min(radius, Math.min(w,h) * .5f);
+        clip.rewind();
+        if (kind == PANEL) {
+            corners[0] = corners[1] = corners[2] = corners[3] = r;
+            clip.addRoundRect(0, 0, w, h, corners, Path.Direction.CW);
+        } else {
+            clip.addRoundRect(0, 0, w, h, r, r, Path.Direction.CW);
+        }
+        drawSurface(canvas, slot, kind, raw, pad, rect, kind == BAR && r == h * .5f ? 0f : r,
+                night, luminance, light, glow, clip);
+    }
+
+    private void drawSurface(Canvas canvas, int slot, int kind, RenderNode raw, int pad,
+                             RectF rect, float r, boolean night, float luminance,
+                             float[] light, float glow, Path outline) {
+        float w = rect.width(), h = rect.height();
+        int save = canvas.save();
+        try {
+            canvas.translate(rect.left, rect.top);
+            Surface surface = null;
+            if (!failed && Build.VERSION.SDK_INT >= 31 && raw != null && canvas.isHardwareAccelerated()) {
+                try {
+                    if (kind != PANEL) {
+                        if (shadow == null) shadow = KyantLens.shadowPaint(dp);
+                        int outside = canvas.save();
+                        try {
+                            canvas.clipOutPath(outline);
+                            canvas.drawPath(outline, shadow);
+                        } finally {
+                            canvas.restoreToCount(outside);
+                        }
+                    }
+                    Surface s = surfaces[slot];
+                    if (s == null || (kind != BUTTON && s.radius != r)) {
+                        s = surfaces[slot] = new Surface(dp, kind, r);
+                    }
+                    canvas.clipPath(outline);
+                    s.draw(canvas, raw, pad, rect, luminance);
+                    surface = s;
+                } catch (RuntimeException | LinkageError e) {
+                    failed = true;
+                    LiquidGlassModule.logErr("Kyant Backdrop unavailable", e);
+                }
+            }
+            if (surface == null) canvas.clipPath(outline);
+            int color;
+            if (surface == null) color = night ? 0xd5303034 : 0xc8fafafa;
+            else if (kind == BAR) color = night ? 0x66121212 : 0x66fafafa;
+            else if (kind == PANEL) color = luminance > .5f ? 0x35ffffff : 0x38121212;
+            else color = night ? 0x85121212 : 0x70fafafa;
+            fill.setColor(color);
+            canvas.drawRect(0, 0, w, h, fill);
+            if (glow > .001f && light != null) {
+                fill.setShader(new RadialGradient(light[0]-rect.left, light[1]-rect.top,
+                        Math.min(Math.max(w,h), 72f * dp), 0x55ffffff, 0x00ffffff, Shader.TileMode.CLAMP));
+                fill.setAlpha(Math.round(255 * glow));
+                canvas.drawRect(0, 0, w, h, fill);
+                fill.setShader(null);
+            }
+            rim.setShader(surface == null ? null : surface.highlight);
+            rim.setColor(surface != null && surface.highlight != null ? 0x80ffffff : 0x36ffffff);
+            if (kind == PANEL) canvas.clipRect(0, 0, w, r);
+            canvas.drawPath(outline, rim);
+        } finally {
+            canvas.restoreToCount(save);
+        }
+    }
+
+    @TargetApi(31)
+    private static final class Surface {
+        final RenderNode layer = new RenderNode("Kyant Backdrop");
+        final KyantLens lens;
+        final float radius;
+        final int kind;
+        Shader highlight;
+        float lastLum = -1f;
+        Surface(float dp, int kind, float radius) {
+            this.kind = kind;
+            this.radius = radius;
+            lens = new KyantLens(dp, kind, radius);
+        }
+
+        void draw(Canvas canvas, RenderNode source, int pad, RectF rect, float lum) {
+            int w = (int) Math.ceil(rect.width()), h = (int) Math.ceil(rect.height());
+            if (layer.getWidth() != w || layer.getHeight() != h ||
+                    (kind == PANEL && Math.abs(lastLum - lum) > .02f)) {
+                layer.setPosition(0, 0, w, h);
+                highlight = lens.configure(canvas, layer, w, h, lum);
+                lastLum = lum;
+            }
+            RecordingCanvas rc = layer.beginRecording(w,h);
+            try {
+                rc.translate(-pad - rect.left, -pad - rect.top);
+                rc.drawRenderNode(source);
+            } finally {
+                layer.endRecording();
+            }
+            canvas.drawRenderNode(layer);
+        }
+    }
+}

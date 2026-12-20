@@ -122,6 +122,10 @@ final class GlassButtonInteraction {
         return this.tracking ? this.liveDy : this.offsetY.value();
     }
 
+    float dragReach(float density) {
+        return ComposerMorph.dragReach(currentDx(), currentDy(), density);
+    }
+
     float glowAmount() {
         return clamp(this.press.value(), 0.0f, 1.0f);
     }

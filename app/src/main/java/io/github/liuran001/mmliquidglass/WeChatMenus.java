@@ -63,13 +63,18 @@ final class WeChatMenus implements View.OnAttachStateChangeListener, ViewTreeObs
         if (row == null || !(row.getParent() instanceof ViewGroup)) return false;
         if (chat ? !GlassConfig.floatingChat : !GlassConfig.floatingTabs) return false;
         ViewGroup card = chat ? (ViewGroup) grid : (ViewGroup) row.getParent();
-        if (!chat && (card.getChildCount() != 4 || !card.getClass().getSimpleName().equals("z3"))) return false;
+        if (!chat && card.getChildCount() != 4) return false;
         if (card.getWidth() <= 0 || card.getHeight() <= 0) return false;
         ArrayList<View> items = new ArrayList<>();
         collect(card, row.getId(), items);
         if (items.size() < (chat ? 2 : 4) || items.size() > 20) return false;
         int label = WeChatLayout.id(content, "obc"), icon = WeChatLayout.id(content, "h5n");
+        int divider = WeChatLayout.id(content, "d21");
         for (View item : items) {
+            // Obfuscated popup adapter names change. Verify the direct rows
+            // against the home menu layout before styling an unknown adapter.
+            if (!chat && !card.getClass().getSimpleName().equals("z3")
+                    && (item.getParent() != card || !(item.findViewById(divider) instanceof ImageView))) return false;
             if (!(item.findViewById(label) instanceof TextView)
                     || !(item.findViewById(icon) instanceof ImageView)) return false;
         }
@@ -77,7 +82,6 @@ final class WeChatMenus implements View.OnAttachStateChangeListener, ViewTreeObs
         boolean dark = WeChatLayout.night(content);
         int ink = dark ? 0xffe3e3e6 : 0xff19191b;
         float dp = card.getResources().getDisplayMetrics().density;
-        int divider = WeChatLayout.id(content, "d21");
         // The adapter recreates rows after the popup window measures itself.
         // Observe only this menu and release all layer filters at dismissal.
         IdentityHashMap<View, Integer> layers = new IdentityHashMap<>();
@@ -106,7 +110,13 @@ final class WeChatMenus implements View.OnAttachStateChangeListener, ViewTreeObs
         if (chat) {
             hide(content.findViewById(WeChatLayout.id(content, "co5")));
             hide(card.findViewById(WeChatLayout.id(content, "jgn")));
-            hide(card.findViewById(WeChatLayout.id(content, "vb4")));
+            // The second divider changes id in every build from 3080 to 3240.
+            if (card.getChildCount() == 5 && card.getChildAt(1).getId() == WeChatLayout.id(card, "jgn")
+                    && card.getChildAt(2).getId() == WeChatLayout.id(card, "jh5")
+                    && card.getChildAt(3).getClass() == View.class
+                    && card.getChildAt(4) instanceof android.widget.LinearLayout) {
+                hide(card.getChildAt(3));
+            }
         } else if (card.getParent() instanceof View) {
             View frame = (View) card.getParent();
             Drawable bg = frame.getBackground();

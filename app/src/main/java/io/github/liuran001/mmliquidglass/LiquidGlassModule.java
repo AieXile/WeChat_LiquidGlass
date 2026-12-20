@@ -35,6 +35,24 @@ public class LiquidGlassModule extends XposedModule {
         return sApp;
     }
 
+    static void hookChatPadding(java.lang.reflect.Method getter, int side) {
+        sSelf.hook(getter).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain -> {
+            Object value = chain.proceed();
+            int inset = ChatViewport.extra(chain.getThisObject(), side);
+            if (inset == 0) return value;
+            return (Integer) value + inset;
+        });
+    }
+
+    static void hookChatAnchor(java.lang.reflect.Method selection) {
+        sSelf.hook(selection).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain -> {
+            int requested = (Integer) chain.getArg(1);
+            int offset = ChatViewport.anchorOffset((android.view.ViewGroup) chain.getThisObject(), requested);
+            if (offset == requested) return chain.proceed();
+            return chain.proceed(new Object[]{chain.getArg(0), offset});
+        });
+    }
+
     static void hookAfter(Executable executable, AfterCallback afterCallback) {
         LiquidGlassModule liquidGlassModule = sSelf;
         if (liquidGlassModule == null) {
