@@ -34,7 +34,11 @@ LiquidGlass 是一款 Android LSPosed 模块，为微信和 QQ 添加悬浮玻�
   <a href=".github/assets/wechat-discover.png"><img src=".github/assets/wechat-discover.png" width="45%" alt="微信「发现」页面的朋友圈入口和底栏选中效果"></a>
 </p>
 
-## 相比 v0.2.5 有哪些变化？
+## v0.2.7 更新
+
+修复「发现」和「我」页卡片底部的细线、聊天顶栏按钮上方的阴影接缝，以及键盘开合时消息列表闪动、预览图片时状态栏闪过纯色横条的问题。v0.2.6 正式版可直接覆盖升级。[查看更新说明](release-notes/v0.2.7.md)
+
+## v0.2.6 主要变化
 
 v0.2.6 起，GitHub 和 LSPosed 模块仓库提供相同的签名 APK。
 
