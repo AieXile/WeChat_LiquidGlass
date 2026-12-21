@@ -14,6 +14,18 @@ LiquidGlass 是一款 Android LSPosed 模块，为微信和 QQ 添加悬浮玻�
 
 ## 微信效果预览
 
+### 聊天输入栏
+
+文字模式下，表情按钮嵌在输入框右端。切到语音模式时，它会分离成独立的圆形按钮。
+
+<p align="center">
+  <a href=".github/assets/text.png"><img src=".github/assets/text.png" width="45%" alt="微信聊天文字输入模式，表情按钮嵌在输入框右端"></a>
+  &nbsp;
+  <a href=".github/assets/voice.png"><img src=".github/assets/voice.png" width="45%" alt="微信聊天语音输入模式，表情按钮位于「按住说话」右侧"></a>
+</p>
+
+### 我与发现
+
 开启「首页悬浮底栏」后，「我」和「发现」会按原有分组显示圆角卡片。红点和各项入口照常使用。点击图片可查看大图。
 
 <p align="center">
@@ -21,14 +33,6 @@ LiquidGlass 是一款 Android LSPosed 模块，为微信和 QQ 添加悬浮玻�
   &nbsp;
   <a href=".github/assets/wechat-discover.png"><img src=".github/assets/wechat-discover.png" width="45%" alt="微信「发现」页面的朋友圈入口和底栏选中效果"></a>
 </p>
-
-### 聊天输入栏
-
-文字模式下，表情按钮嵌在输入框右端。切到语音模式时，它会分离成独立的圆形按钮。
-
-| 文字输入 | 按住说话 |
-| --- | --- |
-| ![表情按钮嵌在输入框右端](.github/assets/text.png) | ![表情按钮与语音按钮分开](.github/assets/voice.png) |
 
 ## 相比 v0.2.5 有哪些变化？
 
