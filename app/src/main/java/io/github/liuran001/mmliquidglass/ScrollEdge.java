@@ -10,7 +10,10 @@ import android.view.animation.Animation;
 final class ScrollEdge {
     private final View bar, wallpaper;
     private final View decor;
-    private View statusHost, statusBackground;
+    private View statusHost;
+    private View clippedStatusBar;
+    private final Rect emptyClip = new Rect();
+    private final Rect currentClip = new Rect();
     private boolean moving;
     private final float[] translation = new float[2];
     private final android.graphics.drawable.Drawable status = new android.graphics.drawable.Drawable() {
@@ -78,27 +81,17 @@ final class ScrollEdge {
         return true;
     }
 
-    // The viewer attaches a few frames before Android hides its solid bar.
-    // Keep covering that bar until the preview can actually draw behind it.
-    private boolean systemBarVisible() {
-        if (statusBackground == null || statusBackground.getParent() != decor) {
-            statusBackground = decor.findViewById(android.R.id.statusBarBackground);
-        }
-        return statusBackground != null && statusBackground.getVisibility() == View.VISIBLE
-                && statusBackground.getAlpha() > 0f;
-    }
-
     private View statusTarget() {
         boolean wasMoving = moving;
         boolean scrollPending = false;
-        // Normally we must draw above android.R.id.statusBarBackground. While
-        // the viewer is present, let WeChat composite it over the chat strip.
+        // Put the strip behind the viewer before its first frame. Android's
+        // statusBarBackground can still be fading out after the preview starts.
         View target = decor;
         moving = false;
         for (View v = bar; v != decor && v.getParent() instanceof View; v = (View) v.getParent()) {
             if (v.getVisibility() != View.VISIBLE || v.getAlpha() <= 0f) return null;
             if (v.getClass().getName().equals("com.tencent.mm.ui.tools.TestTimeForChatting")
-                    && WeChatLayout.coveredByPreview(v) && !systemBarVisible()) target = v;
+                    && WeChatLayout.coveredByPreview(v)) target = v;
             Animation motion = v.getAnimation();
             if (motion != null && !motion.hasEnded()) moving = true;
             if (v.isDirty() && v.getClass().getName().endsWith(".SwipeBackLayout")) scrollPending = true;
@@ -108,8 +101,31 @@ final class ScrollEdge {
         return bar.isShown() ? target : null;
     }
 
+    // The system color view can outlive the switch to the chat overlay by a
+    // few frames. Leave its visibility and alpha animation entirely to Android.
+    private void updateStatusBarClip(boolean preview) {
+        if (clippedStatusBar != null && (!preview || clippedStatusBar.getParent() != decor)) {
+            if (clippedStatusBar.getClipBounds(currentClip) && currentClip.equals(emptyClip)) {
+                clippedStatusBar.setClipBounds(null);
+            }
+            clippedStatusBar = null;
+        }
+        if (!preview || clippedStatusBar != null) return;
+        View background = decor.findViewById(android.R.id.statusBarBackground);
+        if (background == null || background.getParent() != decor || background.getClipBounds(currentClip)) return;
+        background.setClipBounds(emptyClip);
+        clippedStatusBar = background;
+        LiquidGlassModule.log(android.util.Log.DEBUG, "Preview clipped system bar background");
+    }
+
     private void setStatusHost(View target) {
+        updateStatusBarClip(target != null && target != decor);
         if (statusHost == target) return;
+        if (target != null && target != decor) {
+            LiquidGlassModule.log(android.util.Log.DEBUG, "Status strip behind preview");
+        } else if (target == decor && statusHost != null) {
+            LiquidGlassModule.log(android.util.Log.DEBUG, "Status strip back on window");
+        }
         if (statusHost != null) statusHost.getOverlay().remove(status);
         statusHost = target;
         if (target != null) target.getOverlay().add(status);

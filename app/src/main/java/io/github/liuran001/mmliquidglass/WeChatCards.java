@@ -84,7 +84,8 @@ final class WeChatCards extends Drawable implements View.OnAttachStateChangeList
         mask.rewind();
         mask.setFillType(Path.FillType.EVEN_ODD);
         mask.addRect(0, y - 1, list.getWidth(), bottom, Path.Direction.CW);
-        mask.addRoundRect(v.getLeft(), y, v.getRight(), bottom, radius, radius, Path.Direction.CW);
+        // Keep WeChat's 1 px bottom separator under the mask, including the avatar card.
+        mask.addRoundRect(v.getLeft(), y, v.getRight(), bottom - 1, radius, radius, Path.Direction.CW);
         c.drawPath(mask, paint);
     }
 

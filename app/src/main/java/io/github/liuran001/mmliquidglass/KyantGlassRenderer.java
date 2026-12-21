@@ -7,7 +7,7 @@ import android.os.Build;
 // The source is recorded
 // before any glass or icons, so adjacent controls never sample each other.
 final class KyantGlassRenderer {
-    static final int BUTTON = 0, BAR = 1, PANEL = 2;
+    static final int BUTTON = 0, BAR = 1, PANEL = 2, HEADER_BUTTON = 3;
     private final float dp;
     private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint rim = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -16,6 +16,7 @@ final class KyantGlassRenderer {
     private final float[] corners = new float[8];
     private final Surface[] surfaces = new Surface[7];
     private Paint shadow;
+    private Paint headerShadowMask;
     private boolean failed;
 
     KyantGlassRenderer(float dp) {
@@ -74,13 +75,14 @@ final class KyantGlassRenderer {
                         int outside = canvas.save();
                         try {
                             canvas.clipOutPath(outline);
-                            canvas.drawPath(outline, shadow);
+                            if (kind == HEADER_BUTTON) drawHeaderShadow(canvas, outline, rect);
+                            else canvas.drawPath(outline, shadow);
                         } finally {
                             canvas.restoreToCount(outside);
                         }
                     }
                     Surface s = surfaces[slot];
-                    if (s == null || (kind != BUTTON && s.radius != r)) {
+                    if (s == null || ((kind == BAR || kind == PANEL) && s.radius != r)) {
                         s = surfaces[slot] = new Surface(dp, kind, r);
                     }
                     canvas.clipPath(outline);
@@ -112,6 +114,30 @@ final class KyantGlassRenderer {
             canvas.drawPath(outline, rim);
         } finally {
             canvas.restoreToCount(save);
+        }
+    }
+
+    // Fade in only the outside shadow below the button's top edge. The status
+    // strip ends at toolbar y=0, even while the pressed glass moves upwards.
+    @androidx.annotation.RequiresApi(31)
+    private void drawHeaderShadow(Canvas canvas, Path outline, RectF rect) {
+        if (headerShadowMask == null) {
+            headerShadowMask = new Paint();
+            headerShadowMask.setBlendMode(BlendMode.DST_IN);
+            headerShadowMask.setShader(new LinearGradient(0, 0, 0, 16f * dp,
+                    Color.TRANSPARENT, Color.BLACK, Shader.TileMode.CLAMP));
+        }
+        float top = Math.max(0f, -rect.top);
+        float pad = 3f * shadow.getShadowLayerRadius() + Math.abs(shadow.getShadowLayerDy());
+        float right = rect.width() + pad, bottom = rect.height() + pad;
+        int layer = canvas.saveLayer(-pad, top, right, bottom, null);
+        try {
+            canvas.clipRect(-pad, top, right, bottom);
+            canvas.drawPath(outline, shadow);
+            canvas.translate(0, top);
+            canvas.drawRect(-pad, 0, right, bottom - top, headerShadowMask);
+        } finally {
+            canvas.restoreToCount(layer);
         }
     }
 

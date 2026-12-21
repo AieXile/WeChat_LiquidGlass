@@ -15,6 +15,7 @@ public class LiquidGlassModule extends XposedModule {
     static final String TAG = "LiquidGlass";
     private static volatile HostApp sApp;
     private static volatile int sResumeHits;
+    private static boolean chatGapLogged;
     private static volatile LiquidGlassModule sSelf;
     private SharedPreferences appearance;
     private final SharedPreferences.OnSharedPreferenceChangeListener appearanceListener = new LiquidGlassModule$$ExternalSyntheticLambda0();
@@ -41,6 +42,21 @@ public class LiquidGlassModule extends XposedModule {
             int inset = ChatViewport.extra(chain.getThisObject(), side);
             if (inset == 0) return value;
             return (Integer) value + inset;
+        });
+    }
+
+    // ChattingScrollLayout computes and caches the list translation during both
+    // layout and computeScroll. Correct its input so it owns the whole animation.
+    static void hookChatBottomSpace(java.lang.reflect.Method getter) {
+        sSelf.hook(getter).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain -> {
+            Object value = chain.proceed();
+            int extra = ChatViewport.extra(chain.getThisObject(), 1);
+            if (extra == 0) return value;
+            if (!chatGapLogged && (Integer) value > 0) {
+                chatGapLogged = true;
+                log(Log.INFO, "Chat viewport bottom space corrected");
+            }
+            return ChatViewportGeometry.bottomSpace((Integer) value, extra);
         });
     }
 

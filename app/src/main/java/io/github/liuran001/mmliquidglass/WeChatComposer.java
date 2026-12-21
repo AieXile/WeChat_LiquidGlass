@@ -1275,7 +1275,6 @@ final class WeChatComposer extends Drawable {
         if (viewport != null) {
             int below = hasVisiblePanelContent() ? Math.min(footer.getTop() + row.getHeight(), bottom) : bottom;
             viewport.update(-top, Math.max(0, below - chatContent.getBottom()));
-            viewport.alignFooter(footer);
         }
         View holder = chatWallpaperHolder;
         if (holder == null || holder.getParent() != chatContent || holder.getHeight() <= 0

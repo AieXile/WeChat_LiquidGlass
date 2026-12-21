@@ -22,7 +22,8 @@ final class WeChatLayout {
         for (int i = host.getChildCount() - 1; i >= 0; i--) {
             View layer = host.getChildAt(i);
             if (layer == chat) break;
-            if (layer.getVisibility() == View.VISIBLE && layer.getAlpha() > 0f
+            // A visible viewer can start at alpha zero and fade on the render thread.
+            if (layer.getVisibility() == View.VISIBLE
                     && layer.getClass().getName().equals("com.tencent.mm.ui.vas.launcher.VASRootLayout")) {
                 return true;
             }

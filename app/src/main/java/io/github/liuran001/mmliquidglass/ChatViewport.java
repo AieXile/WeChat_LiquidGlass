@@ -4,6 +4,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.widget.FrameLayout;
 import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
 import java.util.WeakHashMap;
 
 /** Extend RecyclerView's recycling bounds without shifting its content anchors. */
@@ -16,9 +17,6 @@ final class ChatViewport {
     private final int topMargin, bottomMargin;
     private final Object manager;
     private final int[] insets = new int[2];
-    private final int[] position = new int[2];
-    private int lift;
-    private float appliedY;
 
     static int extra(Object manager, int side) {
         if (android.os.Looper.myLooper() != android.os.Looper.getMainLooper()) return 0;
@@ -58,6 +56,10 @@ final class ChatViewport {
                 attempted = true;
                 Method top = type.getMethod("getPaddingTop");
                 Method bottom = type.getMethod("getPaddingBottom");
+                Method space = wrapper.getClass().getDeclaredMethod("getBottomSpace");
+                if (space.getReturnType() != int.class
+                        || !Modifier.isPublic(space.getModifiers())
+                        || Modifier.isStatic(space.getModifiers())) return null;
                 Method selection = list.getClass().getMethod("setSelectionFromTop", int.class, int.class);
                 if (selection.getReturnType() != void.class || !"com.tencent.mm.pluginsdk.ui.tools.ChattingRecyclerView"
                         .equals(selection.getDeclaringClass().getName())) return null;
@@ -65,7 +67,9 @@ final class ChatViewport {
                 LiquidGlassModule.hookChatAnchor(selection);
                 LiquidGlassModule.hookChatPadding(top, 0);
                 LiquidGlassModule.hookChatPadding(bottom, 1);
+                LiquidGlassModule.hookChatBottomSpace(space);
                 installed = true;
+                LiquidGlassModule.log(android.util.Log.INFO, "Chat viewport hooks installed");
             }
             return installed ? new ChatViewport(manager, list, wrapper) : null;
         } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
@@ -83,44 +87,18 @@ final class ChatViewport {
         bottomMargin = margins.bottomMargin;
     }
 
-    // WeChat counts the extra recycling space as empty space below the last
-    // message. Its keyboard animation consumes that space before moving the
-    // list. Correct only the portion still overlapping the translated footer.
-    void alignFooter(View footer) {
-        int travel = Math.round(-footer.getTranslationY());
-        if (travel <= 0 || insets[1] == 0 || list.getChildCount() == 0) {
-            setLift(0);
-            return;
-        }
-        list.getLocationInWindow(position);
-        // Undo only our previous translation. WeChat may have replaced it.
-        int origin = position[1] + (wrapper.getTranslationY() == appliedY ? lift : 0);
-        View last = list.getChildAt(list.getChildCount() - 1);
-        footer.getLocationInWindow(position);
-        setLift(ChatViewportGeometry.lift(travel, insets[1], list.getHeight(),
-                last.getBottom() + list.getPaddingBottom(), position[1] - origin));
-    }
-
-    private void setLift(int next) {
-        float current = wrapper.getTranslationY();
-        if (current != appliedY) lift = 0;
-        if (lift == next) return;
-        appliedY = current + lift - next;
-        lift = next;
-        wrapper.setTranslationY(appliedY);
-    }
-
     void update(int above, int below) {
         // ChatTipsBarGroup animates the RecyclerView padding itself. Only the
         // layout manager sees the additional space reserved for the glass.
         if (wrapper.getLayoutParams() != margins || (above == 0 && below == 0)) {
-            setLift(0);
             EXTRAS.remove(manager, insets);
             EXTRAS.remove(list, insets);
+            EXTRAS.remove(wrapper, insets);
             above = below = 0;
         } else if (EXTRAS.get(manager) != insets) {
             EXTRAS.put(manager, insets);
             EXTRAS.put(list, insets);
+            EXTRAS.put(wrapper, insets);
         }
         if (insets[0] == above && insets[1] == below) return;
         insets[0] = above;

@@ -69,20 +69,21 @@ public final class CompatibilityTest {
     }
 
     public static void main(String[] args) throws Exception {
-        // Meizu 21, WeChat 3220. The native list starts moving only after
-        // the footer has travelled through the 202px recycling extension.
+        // WeChat 3220 consumes the positive bottom gap before lifting the list.
+        // Layout and computeScroll must agree even if the footer changes size.
         for (int frame = 0; frame <= 1674; frame++) {
             int travel = Math.min(frame, 1674 - frame);
-            int nativeLift = Math.max(0, travel - 202);
-            int top = 2138 - travel + nativeLift;
-            int lift = ChatViewportGeometry.lift(travel, 202, 2340, 2138, top);
-            assert nativeLift + lift == travel;
-            assert ChatViewportGeometry.lift(travel, 202, 2340, 2600, top) == lift;
-            assert ChatViewportGeometry.lift(travel, 202, 2340, 2138, 2138) == 0;
+            for (int extra : new int[]{202, 0, 316, 202}) {
+                for (int gap : new int[]{0, 788, 1088}) {
+                    int space = ChatViewportGeometry.bottomSpace(gap + extra, extra);
+                    assert Math.max(0, travel - space) == Math.max(0, travel - gap);
+                }
+            }
         }
-        assert ChatViewportGeometry.lift(837, 202, 2340, 1050, 1301) == 0;
-        assert ChatViewportGeometry.lift(837, 202, 2340, 1350, 1301) == 49;
-        assert ChatViewportGeometry.lift(837, 0, 2138, 2138, 1301) == 0;
+        assert ChatViewportGeometry.bottomSpace(0, 202) == 0;
+        assert ChatViewportGeometry.bottomSpace(-30, 202) == -30;
+        assert ChatViewportGeometry.bottomSpace(90, 202) == 0;
+        assert ChatViewportGeometry.bottomSpace(990, 0) == 990;
 
         // The 43dp circle is anchored at x=29. Changing the unread count
         // should move only the right edge, leaving 15dp after the badge.

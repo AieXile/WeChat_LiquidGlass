@@ -291,7 +291,7 @@ final class WeChatHeader extends Drawable implements View.OnAttachStateChangeLis
         }
         for (int i = 0; i < keys.length; i++) {
             Button key = keys[i];
-            if (key.target.isShown()) renderer.draw(c, i, KyantGlassRenderer.BUTTON, source, pad,
+            if (key.target.isShown()) renderer.draw(c, i, KyantGlassRenderer.HEADER_BUTTON, source, pad,
                     key.glass, key.glass.height()/2, dark, 0f, key.lit, key.fx.glowAmount());
         }
     }
