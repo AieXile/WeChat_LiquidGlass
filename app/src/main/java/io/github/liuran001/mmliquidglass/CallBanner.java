@@ -11,13 +11,14 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.widget.RelativeLayout;
 
-/** Style only the two native layers outside the tips cards. */
+/** Clear the native backing and divider without changing the tips cards. */
 final class CallBanner {
     private static final String TIPS = "com.tencent.mm.ui.tipsbar.ChatTipsBarGroup";
     private static final String LIST = "com.tencent.mm.view.recyclerview.MaxHeightWxRecyclerView";
     private final ClearLayer backing = new ClearLayer(), dim = new ClearLayer(), slide = new ClearLayer();
+    private final ClearLayer line = new ClearLayer();
     private ViewGroup panel;
-    private View cards, scrim, host, transition;
+    private View cards, scrim, host, transition, divider;
     private boolean clipped;
 
     void update(View scroll) {
@@ -42,8 +43,20 @@ final class CallBanner {
             // The full-screen sibling still handles taps outside the expanded list.
             scrim = sibling("ow1");
             transition = sibling("ovv");
+            divider = findDivider();
         }
         beforeDraw();
+    }
+
+    private View findDivider() {
+        // WeChat toggles this 1px rule below the list during expand/collapse.
+        // The inset shadow and expand button also use BELOW on the same list.
+        View view = host.findViewById(WeChatLayout.id(host, "ovu"));
+        if (view == null || view.getClass() != View.class || view.getParent() != host
+                || !(view.getLayoutParams() instanceof RelativeLayout.LayoutParams)) return null;
+        RelativeLayout.LayoutParams params = (RelativeLayout.LayoutParams) view.getLayoutParams();
+        return params.width == ViewGroup.LayoutParams.MATCH_PARENT && params.height == 1
+                && params.getRule(RelativeLayout.BELOW) == cards.getId() ? view : null;
     }
 
     private View sibling(String id) {
@@ -78,6 +91,7 @@ final class CallBanner {
             host.setClipToOutline(false);
         }
         backing.hide(host.getBackground());
+        if (divider != null) line.hide(divider.getBackground());
         if (scrim != null) dim.hide(scrim.getBackground());
         if (transition != null) slide.hide(transition.getBackground());
     }
@@ -107,11 +121,12 @@ final class CallBanner {
 
     void restore() {
         backing.restore();
+        line.restore();
         dim.restore();
         slide.restore();
         if (clipped && host != null) host.setClipToOutline(true);
         clipped = false;
         panel = null;
-        host = cards = scrim = transition = null;
+        host = cards = scrim = transition = divider = null;
     }
 }
