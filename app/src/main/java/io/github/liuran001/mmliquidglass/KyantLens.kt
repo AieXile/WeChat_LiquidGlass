@@ -55,7 +55,13 @@ internal class KyantLens(dp: Float, private val kind: Int, radius: Float) {
                 } else {
                     vibrancy()
                     blur((if (kind == KyantGlassRenderer.BAR) 8f else 2f) * density)
-                    lens((if (kind == KyantGlassRenderer.BAR) 24f else 12f) * density, 24f * density)
+                    val bar = kind == KyantGlassRenderer.BAR
+                    // QQ's native toolbar can be shorter than two 24dp lens
+                    // bands. Keep the opposing normals apart at the midline.
+                    val edge = if (bar && LiquidGlassModule.app() == HostApp.QQ)
+                        minOf(24f * density, size.minDimension * .40f)
+                    else (if (bar) 24f else 12f) * density
+                    lens(edge, 24f * density)
                 }
             }
             layer.setRenderEffect(scope.renderEffect?.asAndroidRenderEffect())

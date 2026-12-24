@@ -1,5 +1,6 @@
 package io.github.liuran001.mmliquidglass;
 
+import android.graphics.drawable.Drawable;
 import android.view.View;
 
 /* JADX INFO: loaded from: classes.dex */
@@ -7,6 +8,21 @@ final class ViewGeom {
     private static final int[] sAnchor = new int[2];
 
     private ViewGeom() {
+    }
+
+    static void replaceBackground(View view, Drawable drawable) {
+        int paddingStart = view.getPaddingStart();
+        int paddingTop = view.getPaddingTop();
+        int paddingEnd = view.getPaddingEnd();
+        int paddingBottom = view.getPaddingBottom();
+        view.setBackground(drawable);
+        if (paddingStart == view.getPaddingStart()
+                && paddingTop == view.getPaddingTop()
+                && paddingEnd == view.getPaddingEnd()
+                && paddingBottom == view.getPaddingBottom()) {
+            return;
+        }
+        view.setPaddingRelative(paddingStart, paddingTop, paddingEnd, paddingBottom);
     }
 
     static boolean unscaledScreenPos(View view, int[] iArr) {

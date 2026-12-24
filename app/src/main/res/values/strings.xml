@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">底栏液态玻璃</string>
-    <string name="module_description">为微信和 QQ 首页添加液态玻璃悬浮底栏，支持自定义图标和文字颜色。微信还可单独开启悬浮聊天输入栏。</string>
+    <string name="module_description">为微信和 QQ 添加液态玻璃首页底栏、聊天顶栏和输入栏。首页和聊天效果可分别开启，底栏图标和文字颜色可自定义。</string>
     <string name="framework_scope">%1$s   ·   %2$s</string>
 </resources>

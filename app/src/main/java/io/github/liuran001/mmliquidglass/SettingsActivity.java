@@ -261,6 +261,8 @@ public class SettingsActivity extends Activity {
         LinearLayout qq = card();
         add(qq, text("QQ", 18, BLUE, true), 0);
         route(qq, "首页悬浮底栏", "头像 → 设置 → 通用 → 主页底部导航栏设置", "在「频道」下方开启。");
+        divider(qq);
+        route(qq, "聊天悬浮输入栏", "头像 → 设置 → 通用 → 主页底部导航栏设置", "单独控制返回键、菜单、输入框和下方工具栏的玻璃效果。");
         add(body, text("开启首页悬浮底栏后，点「底栏图标和文字颜色」选色或输入 #RRGGBB。微信和 QQ 分别保存。", 13, MUTED, false), 16);
     }
 

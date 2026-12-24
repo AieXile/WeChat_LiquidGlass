@@ -1,0 +1,149 @@
+package io.github.liuran001.mmliquidglass;
+
+import android.graphics.Canvas;
+import android.graphics.ColorFilter;
+import android.graphics.PixelFormat;
+import android.graphics.drawable.Drawable;
+import android.view.View;
+import android.view.ViewGroup;
+import java.lang.reflect.Method;
+import java.util.WeakHashMap;
+
+// Keep QQ's keyboard, scroll anchors and hit testing on the original list.
+// Ask its layout manager to retain real adjacent rows for the glass strips.
+final class QQChatViewport extends Drawable {
+    private static final String RV = "androidx.recyclerview.widget.";
+    private static final WeakHashMap<Object, int[]> spaces = new WeakHashMap<>();
+    private static Method hooked;
+    private final ViewGroup list, host;
+    private final Object manager;
+    private final int[] space = new int[2], origin = new int[2], pos = new int[2];
+    private View last;
+    private int lastY;
+    private boolean reported, failed;
+
+    static QQChatViewport bind(ViewGroup list) {
+        View host = list;
+        for (String type : new String[]{"com.tencent.aio.widget.bounce.AIORefreshLayout",
+                "com.tencent.mobileqq.aio.widget.EdgeTransparentView",
+                "com.tencent.mobileqq.aio.widget.AIOMsgListGroup"}) {
+            if (!(host.getParent() instanceof ViewGroup)) return null;
+            host = (View) host.getParent();
+            if (!type.equals(host.getClass().getName())) return null;
+        }
+        try {
+            Object manager = list.getClass().getMethod("getLayoutManager").invoke(list);
+            if (manager == null || !(RV + "AIOLayoutManager").equals(manager.getClass().getName())) return null;
+            Class<?> type = manager.getClass().getSuperclass();
+            if (type == null || !(RV + "AIOLinearLayoutManager").equals(type.getName())) return null;
+            Class<?> state = type.getClassLoader().loadClass(RV + "RecyclerView$State");
+            Method calculate = type.getDeclaredMethod("calculateExtraLayoutSpace", state, int[].class);
+            if (calculate.getReturnType() != void.class) return null;
+            if (!calculate.equals(hooked)) {
+                LiquidGlassModule.hookAfter(calculate, chain -> {
+                    int[] extra = spaces.get(chain.getThisObject());
+                    if (extra != null) ChatViewportGeometry.reserveEdges((int[]) chain.getArg(1), extra[0], extra[1]);
+                });
+                hooked = calculate;
+                LiquidGlassModule.log(4, "QQ AIO extra layout hook installed");
+            }
+            return new QQChatViewport(list, (ViewGroup) host, manager);
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
+            LiquidGlassModule.logErr("QQ message extension unavailable", e);
+            return null;
+        }
+    }
+
+    private QQChatViewport(ViewGroup list, ViewGroup host, Object manager) {
+        this.list = list;
+        this.host = host;
+        this.manager = manager;
+        spaces.put(manager, space);
+        host.getOverlay().add(this);
+    }
+
+    void update(QQChatLayout<View> views) {
+        if (failed) return;
+        host.getLocationInWindow(origin);
+        list.getLocationInWindow(pos);
+        int top = pos[1], bottom = top + list.getHeight();
+        int above = 0;
+        if (views.title != null && views.title.isShown()) {
+            views.title.getLocationInWindow(pos);
+            above = Math.max(0, top - pos[1] + views.title.getTop());
+        }
+        View end = views.tools != null && views.tools.isShown() ? views.tools : views.row;
+        end.getLocationInWindow(pos);
+        int edge = Math.min(origin[1] + host.getHeight(), pos[1] + end.getHeight());
+        int below = Math.max(0, edge - bottom);
+        // During a panel transition never expand the recycling window to the
+        // full height of the keyboard or to a different page's bounds.
+        above = Math.min(above, views.title == null ? 0 : views.title.getHeight() + views.title.getTop());
+        // Group chats can insert another shortcut row above the editor.
+        // Include the measured input container without reserving the IME.
+        int inputHeight = views.row.getHeight() + 2;
+        if (views.row.getParent() instanceof View && views.row.getParent().getParent() instanceof View) {
+            View container = (View) views.row.getParent().getParent();
+            if ("com.tencent.mobileqq.aio.input.view.InterceptableRelativeLayout".equals(container.getClass().getName())) {
+                inputHeight = Math.max(inputHeight, container.getHeight());
+            }
+        }
+        below = Math.min(below, inputHeight + (end == views.row ? 0 : end.getHeight()));
+        if (space[0] != above || space[1] != below) {
+            space[0] = above;
+            space[1] = below;
+            list.requestLayout();
+            LiquidGlassModule.log(4, "QQ AIO extra px=" + above + "/" + below);
+        }
+        int y = bottom - origin[1];
+        if (getBounds().top != y || getBounds().bottom != y + below || getBounds().right != host.getWidth()) {
+            setBounds(0, y, host.getWidth(), y + below);
+            invalidateSelf();
+        }
+        View child = list.getChildAt(list.getChildCount() - 1);
+        if (child != null) child.getLocationInWindow(pos);
+        if (last != child || lastY != pos[1] || list.isDirty()) invalidateSelf();
+        last = child;
+        lastY = pos[1];
+    }
+
+    // EdgeTransparentView clips the RecyclerView at the composer. Only paint
+    // the continuation below that boundary, behind QQ's third-level controls.
+    @Override public void draw(Canvas c) {
+        if (failed || getBounds().isEmpty() || !list.isShown()) return;
+        int save = c.save();
+        try {
+            if (!c.clipRect(getBounds())) return;
+            host.getLocationInWindow(origin);
+            for (int i = 0; i < list.getChildCount(); i++) {
+                View child = list.getChildAt(i);
+                if (child.getVisibility() != View.VISIBLE || child.getAlpha() <= 0) continue;
+                child.getLocationInWindow(pos);
+                int y = pos[1] - origin[1];
+                if (y >= getBounds().bottom || y + child.getHeight() <= getBounds().top) continue;
+                int layer = c.save();
+                c.translate(pos[0] - origin[0], y);
+                child.draw(c);
+                c.restoreToCount(layer);
+                if (!reported) {
+                    reported = true;
+                    LiquidGlassModule.log(4, "QQ message reached composer");
+                }
+            }
+        } catch (RuntimeException | LinkageError e) {
+            failed = true;
+            LiquidGlassModule.logErr("QQ message extension disabled", e);
+        } finally {
+            c.restoreToCount(save);
+        }
+    }
+
+    void restore() {
+        host.getOverlay().remove(this);
+        if (spaces.remove(manager, space)) list.requestLayout();
+    }
+
+    @Override public void setAlpha(int alpha) {}
+    @Override public void setColorFilter(ColorFilter filter) {}
+    @Override public int getOpacity() { return PixelFormat.TRANSLUCENT; }
+}

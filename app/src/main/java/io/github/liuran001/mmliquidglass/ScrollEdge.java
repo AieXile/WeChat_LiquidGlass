@@ -10,6 +10,7 @@ import android.view.animation.Animation;
 final class ScrollEdge {
     private final View bar, wallpaper;
     private final View decor;
+    private final View localHost;
     private View statusHost;
     private View clippedStatusBar;
     private final Rect emptyClip = new Rect();
@@ -18,7 +19,19 @@ final class ScrollEdge {
     private final float[] translation = new float[2];
     private final android.graphics.drawable.Drawable status = new android.graphics.drawable.Drawable() {
         @Override public void draw(Canvas canvas) {
-            if (statusHost == null || !canvas.isHardwareAccelerated() || !bar.isShown() || failed || !raw.hasDisplayList()) return;
+            if (statusHost == null || !canvas.isHardwareAccelerated() || failed || !raw.hasDisplayList()) return;
+            if (localHost != null) {
+                // QQ marks the ancestor GONE before its last animated draw.
+                // The local overlay shares that ancestor's transform. Keep
+                // painting its recorded strip until the glass is detached.
+                if (bar.getParent() != localHost || bar.getVisibility() != View.VISIBLE) return;
+                int save = canvas.save();
+                canvas.translate(bar.getX() - localHost.getScrollX(), bar.getY() - localHost.getScrollY());
+                paintStatus(canvas);
+                canvas.restoreToCount(save);
+                return;
+            }
+            if (!bar.isShown()) return;
             // SwipeBackLayout advances its scroll after pre-draw. Sample the
             // toolbar again here to avoid showing the previous frame's offset.
             bar.getLocationInWindow(pos);
@@ -48,8 +61,15 @@ final class ScrollEdge {
     final int pad;
 
     ScrollEdge(View bar, View wallpaper, ViewGroup messages, float dp) {
+        this(bar, wallpaper, messages, dp, null);
+    }
+
+    // QQ keeps its status inset inside the title's parent. Keep the strip
+    // there so a pushed fragment or drawer covers it along with the title.
+    ScrollEdge(View bar, View wallpaper, ViewGroup messages, float dp, View localHost) {
         this.bar = bar;
         decor = bar.getRootView();
+        this.localHost = localHost;
         this.wallpaper = wallpaper;
         this.messages = messages;
         pad = Math.round(58 * dp);
@@ -82,6 +102,7 @@ final class ScrollEdge {
     }
 
     private View statusTarget() {
+        if (localHost != null) return localHost;
         boolean wasMoving = moving;
         boolean scrollPending = false;
         // Put the strip behind the viewer before its first frame. Android's
@@ -119,9 +140,9 @@ final class ScrollEdge {
     }
 
     private void setStatusHost(View target) {
-        updateStatusBarClip(target != null && target != decor);
+        if (localHost == null) updateStatusBarClip(target != null && target != decor);
         if (statusHost == target) return;
-        if (target != null && target != decor) {
+        if (localHost == null && target != null && target != decor) {
             LiquidGlassModule.log(android.util.Log.DEBUG, "Status strip behind preview");
         } else if (target == decor && statusHost != null) {
             LiquidGlassModule.log(android.util.Log.DEBUG, "Status strip back on window");
@@ -134,8 +155,9 @@ final class ScrollEdge {
     boolean changed() {
         if (failed) return false;
         bar.getLocationInWindow(origin);
-        int yInset = Math.min(pad, Math.max(0, origin[1]));
-        int x = origin[0], y = origin[1];
+        int yInset = Math.min(pad, Math.max(0, localHost == null ? origin[1] : bar.getTop()));
+        int x = localHost == null ? origin[0] : bar.getLeft();
+        int y = localHost == null ? origin[1] : bar.getTop();
         Rect bounds = status.getBounds();
         if (bounds.left != x || bounds.top != y - yInset || bounds.right != x + bar.getWidth()
                 || bounds.bottom != y) {
@@ -162,7 +184,8 @@ final class ScrollEdge {
         if (failed || bar.getWidth() == 0 || bar.getHeight() == 0) return null;
         int save = c.save();
         try {
-            if (dirty || lastDark != dark || !raw.hasDisplayList()) record(dark);
+            boolean retained = localHost != null && !bar.isShown() && raw.hasDisplayList();
+            if (!retained && (dirty || lastDark != dark || !raw.hasDisplayList())) record(dark);
             c.clipRect(0,0,width,height);
             c.translate(-pad, -pad);
             c.drawRenderNode(raw);
@@ -201,14 +224,14 @@ final class ScrollEdge {
         width = bar.getWidth();
         height = bar.getHeight();
         bar.getLocationInWindow(origin);
-        int status = Math.max(0, Math.min(pad, origin[1]));
+        int status = Math.max(0, Math.min(pad, localHost == null ? origin[1] : bar.getTop()));
         resize |= status != statusHeight;
         statusHeight = status;
         int w = width + 2*pad, h = height + 2*pad;
         raw.setPosition(0,0,w,h);
         RecordingCanvas c = raw.beginRecording(w,h);
         try {
-            c.drawColor(dark ? 0xff111111 : 0xffededed);
+            if (localHost == null) c.drawColor(dark ? 0xff111111 : 0xffededed);
             c.translate(pad,pad);
             if (wallpaper != null && wallpaper.isShown()) drawAtPosition(c,wallpaper);
             // Draw the unfiltered backdrop under the title and both button lenses.
@@ -240,7 +263,8 @@ final class ScrollEdge {
             float end = pad;
             int color = dark ? 0x00111111 : 0x00ededed;
             veil.setShader(new LinearGradient(0,start,0,end,
-                    new int[]{color|0x85000000,color|0x62000000,color|0x30000000,color},
+                    localHost == null ? new int[]{color|0x85000000,color|0x62000000,color|0x30000000,color}
+                            : new int[]{color|0x28000000,color|0x18000000,color|0x0a000000,color},
                     new float[]{0,.36f,.76f,1},Shader.TileMode.CLAMP));
         }
         dirty = false;

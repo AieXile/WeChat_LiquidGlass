@@ -1,0 +1,293 @@
+package io.github.liuran001.mmliquidglass;
+
+import android.content.res.Resources;
+import android.graphics.Color;
+import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.Drawable;
+import android.os.Build;
+import android.view.MotionEvent;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.ViewTreeObserver;
+import android.view.animation.Animation;
+import android.widget.EditText;
+import android.widget.RelativeLayout;
+import android.widget.TextView;
+import java.lang.reflect.Method;
+import java.util.ArrayList;
+import java.util.WeakHashMap;
+
+// QQ replaces AIO fragments without necessarily resuming SplashActivity again.
+final class QQChat implements View.OnAttachStateChangeListener, ViewTreeObserver.OnPreDrawListener,
+        ViewTreeObserver.OnGlobalLayoutListener {
+    private static final int WATCHER = 0x7f5a000b;
+    private static final int TOUCH = 0x7f5a000d;
+    private static Class<?> touchClass;
+    private static final WeakHashMap<View, Boolean> windows = new WeakHashMap<>();
+
+    private static final QQChatLayout.Tree<View> TREE = new QQChatLayout.Tree<View>() {
+        public String type(View v) { return v.getClass().getName(); }
+        public String id(View v) {
+            if (v.getId() == View.NO_ID) return "";
+            try { return v.getResources().getResourceEntryName(v.getId()); }
+            catch (Resources.NotFoundException ignored) { return ""; }
+        }
+        public boolean visible(View v) { return v.getVisibility() == View.VISIBLE; }
+        public boolean alignedEnd(View v) {
+            if (!(v.getLayoutParams() instanceof RelativeLayout.LayoutParams)) return false;
+            RelativeLayout.LayoutParams params = (RelativeLayout.LayoutParams) v.getLayoutParams();
+            int side = v.getLayoutDirection() == View.LAYOUT_DIRECTION_RTL
+                    ? RelativeLayout.ALIGN_PARENT_LEFT : RelativeLayout.ALIGN_PARENT_RIGHT;
+            return params.getRule(RelativeLayout.ALIGN_PARENT_END) != 0 || params.getRule(side) != 0;
+        }
+        public boolean wallpaper(View v) { return "com.tencent.mobileqq.vas.nt.AIOBackgroundContainer".equals(type(v)); }
+        public int count(View v) { return v instanceof ViewGroup ? ((ViewGroup) v).getChildCount() : 0; }
+        public View child(View v, int i) { return ((ViewGroup) v).getChildAt(i); }
+    };
+
+    static void watch(View decor) {
+        windows.put(decor, Boolean.TRUE);
+        if (!GlassConfig.floatingChat) return;
+        QQChat chat = (QQChat) decor.getTag(WATCHER);
+        if (chat == null) chat = new QQChat(decor);
+        chat.dirty = true;
+        decor.invalidate();
+    }
+
+    static void refresh(boolean enable) {
+        for (View decor : new ArrayList<>(windows.keySet())) {
+            if (decor == null || !decor.isAttachedToWindow()) continue;
+            QQChat chat = (QQChat) decor.getTag(WATCHER);
+            if (enable) watch(decor);
+            else if (chat != null) chat.dispose();
+        }
+    }
+
+    private final View decor;
+    private final int inputId;
+    private final QQChatLayout<View> views = new QQChatLayout<>(TREE);
+    private final QQChatChrome chrome = new QQChatChrome();
+    private final ArrayList<Surface> surfaces = new ArrayList<>(4);
+    private boolean dirty = true;
+    private boolean animating, pendingHide;
+    private View root;
+    private QQChatViewport viewport;
+    private QQSendButton sendButton;
+    private QQChatShadows shadows;
+
+    private void observeButtons() {
+        try {
+            Class<?> type = root.getClass();
+            if (type != touchClass) {
+                Method dispatch = type.getDeclaredMethod("dispatchTouchEvent", MotionEvent.class);
+                if (dispatch.getReturnType() != boolean.class) return;
+                LiquidGlassModule.hookBefore(dispatch, chain -> {
+                    Object tag = ((View) chain.getThisObject()).getTag(TOUCH);
+                    if (!(tag instanceof QQChat)) return;
+                    QQChat chat = (QQChat) tag;
+                    for (Surface surface : chat.surfaces) {
+                        if (surface.glass instanceof QQChatGlass) {
+                            ((QQChatGlass) surface.glass).touch((MotionEvent) chain.getArg(0));
+                        }
+                    }
+                });
+                touchClass = type;
+                LiquidGlassModule.log(4, "QQ AIO gesture observer installed");
+            }
+            root.setTag(TOUCH, this);
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
+            LiquidGlassModule.logErr("QQ button feedback unavailable", e);
+        }
+    }
+
+    private QQChat(View decor) {
+        this.decor = decor;
+        inputId = decor.getResources().getIdentifier("input", "id", HostApp.QQ.pkg);
+        decor.setTag(WATCHER, this);
+        decor.addOnAttachStateChangeListener(this);
+        decor.getViewTreeObserver().addOnGlobalLayoutListener(this);
+        decor.getViewTreeObserver().addOnPreDrawListener(this);
+        HostDiagnostics.record(decor, DiagnosticEvent.QQ_CHAT_WATCH);
+    }
+
+    @Override public void onGlobalLayout() { dirty = true; }
+    @Override public void onViewAttachedToWindow(View v) {}
+    @Override public void onViewDetachedFromWindow(View v) {
+        windows.remove(v);
+        dispose();
+    }
+
+    private void dispose() {
+        decor.removeOnAttachStateChangeListener(this);
+        ViewTreeObserver observer = decor.getViewTreeObserver();
+        if (observer.isAlive()) {
+            observer.removeOnGlobalLayoutListener(this);
+            observer.removeOnPreDrawListener(this);
+        }
+        decor.setTag(WATCHER, null);
+        restore();
+    }
+
+    private View findChat() {
+        if (root != null && root.isAttachedToWindow() && root.isShown()) return root;
+        View input = inputId == 0 ? null : decor.findViewById(inputId);
+        if (input == null && inputId != 0) return null;
+        if (input != null && input.isShown() && QQChatLayout.EDIT.equals(TREE.type(input))) {
+            for (View v = input; v.getParent() instanceof View; v = (View) v.getParent()) {
+                if (QQChatLayout.ROOT.equals(TREE.type(v))) return v;
+            }
+        }
+        View candidate = HostSettings.find(decor, QQChatLayout.ROOT);
+        return candidate != null && candidate.isShown() ? candidate : null;
+    }
+
+    @Override public boolean onPreDraw() {
+        try {
+            if (!GlassConfig.floatingChat) {
+                dispose();
+                return true;
+            }
+            // FragmentManager can start the exit between pre-draw and draw.
+            // Keep the last bound tree intact, including the send outline and
+            // the native blur clips, until the outgoing frame has been drawn.
+            if (!surfaces.isEmpty() && holdFrame()) {
+                dirty = true;
+                decor.postInvalidateOnAnimation();
+                return true;
+            }
+            if (dirty || (root != null && (!root.isAttachedToWindow() || !root.isShown()))) {
+                dirty = false;
+                View current = findChat();
+                if (root != current) {
+                    restore();
+                    root = current;
+                    if (root != null) HostDiagnostics.record(root, DiagnosticEvent.QQ_CHAT_FOUND);
+                }
+                if (root != null) bind();
+            }
+            if (!surfaces.isEmpty()) {
+                chrome.update(views);
+                if (viewport != null) viewport.update(views);
+                // QQ's own night mode can differ from Android's theme.
+                int ink = ((EditText) views.editor).getCurrentTextColor();
+                boolean dark = Color.alpha(ink) == 0 ? GlassDialog.night(decor.getContext())
+                        : Color.luminance(ink) > .5f;
+                for (Surface surface : surfaces) surface.update(dark);
+                if (Build.VERSION.SDK_INT >= 31 && shadows != null) shadows.update();
+            }
+        } catch (RuntimeException | LinkageError e) {
+            dispose();
+            HostDiagnostics.record(decor, DiagnosticEvent.QQ_CHAT_LAYOUT);
+            LiquidGlassModule.logErr("QQ chat layout skipped", e);
+        }
+        return true;
+    }
+
+    private boolean holdFrame() {
+        View row = views.row;
+        if (row == null || !row.isAttachedToWindow()) return false;
+        boolean hidden = !row.isShown() || !views.messages.isShown() || !views.editor.isShown();
+        if (!dirty && !animating && !pendingHide && !hidden) return false;
+        // isShown() can still be true for a disappearing child. hasStarted()
+        // is false until Android computes the first animation transformation.
+        for (View v = row; v != decor && v.getParent() instanceof ViewGroup; v = (View) v.getParent()) {
+            Animation motion = v.getAnimation();
+            ViewGroup parent = (ViewGroup) v.getParent();
+            if ((motion != null && !motion.hasEnded()
+                    && QQChatLayout.holdAnimation(motion.getClass().getName(), hidden))
+                    || parent.indexOfChild(v) < 0) {
+                if (!animating) LiquidGlassModule.log(4, "QQ AIO retaining frame: " + v.getClass().getSimpleName()
+                        + " animation=" + (motion == null ? "removed" : motion.getClass().getName()));
+                animating = true;
+                return true;
+            }
+        }
+        if (animating) {
+            LiquidGlassModule.log(4, "QQ AIO transition finished: hidden=" + hidden);
+            animating = false;
+        }
+        if (hidden && !pendingHide) {
+            pendingHide = true;
+            return true;
+        }
+        pendingHide = false;
+        return false;
+    }
+
+    private void bind() {
+        View row = views.row, editor = views.editor, title = views.title, tools = views.tools;
+        View list = views.messages, wallpaper = views.wallpaper, send = views.send;
+        if (!views.locate(root) || !(views.messages instanceof ViewGroup)
+                || !(views.editor instanceof EditText) || views.row.getWidth() <= 0) {
+            restore();
+            if (views.editor != null && views.row.getWidth() > 0) HostDiagnostics.record(root, DiagnosticEvent.QQ_CHAT_LAYOUT);
+            return;
+        }
+        if (!(views.back instanceof TextView)) views.title = null;
+        if (!surfaces.isEmpty() && row == views.row && editor == views.editor && title == views.title
+                && tools == views.tools && list == views.messages && wallpaper == views.wallpaper
+                && send == views.send) return;
+        restore();
+        if (Build.VERSION.SDK_INT >= 31) shadows = QQChatShadows.bind(views);
+        if (views.title != null) {
+            chrome.rememberTitle(views.title);
+            add(views.title);
+        }
+        add(views.row);
+        // The long lens behind the input row replaces only the editor's opaque fill.
+        surfaces.add(new Surface(views.editor, new ColorDrawable(Color.TRANSPARENT)));
+        if (views.tools != null) add(views.tools);
+        sendButton = new QQSendButton(views.send, views.row);
+        viewport = QQChatViewport.bind((ViewGroup) views.messages);
+        observeButtons();
+        HostDiagnostics.record(views.row, views.title == null ? DiagnosticEvent.CHAT_BOUND : DiagnosticEvent.QQ_CHAT_BOUND);
+        LiquidGlassModule.log(4, "QQ AIO bound: title=" + (views.title != null) + " tools="
+                + (views.tools != null) + " wallpaper=" + (views.wallpaper != null));
+    }
+
+    private void add(View v) {
+        surfaces.add(new Surface(v, new QQChatGlass(v, views, shadows)));
+    }
+
+    private void restore() {
+        if (!surfaces.isEmpty()) LiquidGlassModule.log(4, "QQ AIO release: attached="
+                + (root != null && root.isAttachedToWindow()) + " row=" + (views.row != null)
+                + " list=" + (views.messages != null));
+        animating = pendingHide = false;
+        if (root != null && root.getTag(TOUCH) == this) root.setTag(TOUCH, null);
+        if (viewport != null) viewport.restore();
+        viewport = null;
+        if (Build.VERSION.SDK_INT >= 31 && shadows != null) shadows.detach();
+        shadows = null;
+        chrome.restore();
+        for (Surface surface : surfaces) surface.restore();
+        surfaces.clear();
+        if (sendButton != null) sendButton.restore();
+        sendButton = null;
+    }
+
+    private static final class Surface {
+        final View host;
+        final Drawable glass;
+        Drawable original;
+
+        Surface(View host, Drawable glass) {
+            this.host = host;
+            this.glass = glass;
+        }
+
+        void update(boolean dark) {
+            if (host.getBackground() != glass) {
+                original = host.getBackground();
+                ViewGeom.replaceBackground(host, glass);
+            }
+            if (glass instanceof QQChatGlass) ((QQChatGlass) glass).update(dark);
+        }
+
+        void restore() {
+            if (glass instanceof QQChatGlass) ((QQChatGlass) glass).restore();
+            // A theme change can install a new native background before detach.
+            if (host.getBackground() == glass) ViewGeom.replaceBackground(host, original);
+        }
+    }
+}

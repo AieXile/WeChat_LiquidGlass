@@ -1,5 +1,7 @@
 package io.github.liuran001.mmliquidglass;
 
+import static io.github.liuran001.mmliquidglass.ViewGeom.replaceBackground;
+
 import android.content.res.ColorStateList;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
@@ -1732,21 +1734,6 @@ final class WeChatComposer extends Drawable {
         this.backdropRecorded = false;
         if (Build.VERSION.SDK_INT >= 31 && backdropNode != null) backdropNode.discardDisplayList();
         this.styled = false;
-    }
-
-    static void replaceBackground(View view, Drawable drawable) {
-        int paddingStart = view.getPaddingStart();
-        int paddingTop = view.getPaddingTop();
-        int paddingEnd = view.getPaddingEnd();
-        int paddingBottom = view.getPaddingBottom();
-        view.setBackground(drawable);
-        if (paddingStart == view.getPaddingStart()
-                && paddingTop == view.getPaddingTop()
-                && paddingEnd == view.getPaddingEnd()
-                && paddingBottom == view.getPaddingBottom()) {
-            return;
-        }
-        view.setPaddingRelative(paddingStart, paddingTop, paddingEnd, paddingBottom);
     }
 
     private boolean isNight() {

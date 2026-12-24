@@ -67,7 +67,10 @@ final class HostSettings {
 
     static void change(String key, boolean value) {
         GlassConfig.save(key, value);
-        if (GlassConfig.FLOATING_CHAT.equals(key) && !value) WeChatComposer.stopWatching();
+        if (GlassConfig.FLOATING_CHAT.equals(key)) {
+            if (LiquidGlassModule.app() == HostApp.QQ) QQChat.refresh(value);
+            else if (!value) WeChatComposer.stopWatching();
+        }
         LiquidGlassModule.log(4, "native settings " + key + "=" + value);
     }
 }

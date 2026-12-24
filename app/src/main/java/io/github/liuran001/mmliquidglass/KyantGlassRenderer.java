@@ -17,9 +17,15 @@ final class KyantGlassRenderer {
     private final Surface[] surfaces = new Surface[7];
     private Paint shadow;
     private Paint headerShadowMask;
+    private final boolean inlineShadow;
     private boolean failed;
 
     KyantGlassRenderer(float dp) {
+        this(dp, true);
+    }
+
+    KyantGlassRenderer(float dp, boolean inlineShadow) {
+        this.inlineShadow = inlineShadow;
         this.dp = dp;
         rim.setStyle(Paint.Style.STROKE);
         rim.setStrokeWidth(Math.max(1f, dp));
@@ -70,7 +76,7 @@ final class KyantGlassRenderer {
             Surface surface = null;
             if (!failed && Build.VERSION.SDK_INT >= 31 && raw != null && canvas.isHardwareAccelerated()) {
                 try {
-                    if (kind != PANEL) {
+                    if (inlineShadow && kind != PANEL) {
                         if (shadow == null) shadow = KyantLens.shadowPaint(dp);
                         int outside = canvas.save();
                         try {

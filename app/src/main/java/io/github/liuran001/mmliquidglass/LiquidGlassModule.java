@@ -137,6 +137,9 @@ public class LiquidGlassModule extends XposedModule {
                 }
                 if (hostApp == HostApp.WECHAT && GlassConfig.floatingChat) {
                     WeChatComposer.watch(activity.getWindow().getDecorView());
+                } else if (hostApp == HostApp.QQ && (hostApp.launcherActivity.equals(name)
+                        || "com.tencent.mobileqq.activity.ChatActivity".equals(name))) {
+                    QQChat.watch(activity.getWindow().getDecorView());
                 }
                 if (hostApp.launcherActivity.equals(name)) {
                     sResumeHits++;

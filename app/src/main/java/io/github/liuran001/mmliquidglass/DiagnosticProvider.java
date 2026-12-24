@@ -24,7 +24,7 @@ public final class DiagnosticProvider extends ContentProvider {
             String state = "切换 Hook " + data.getInt("hooks")
                     + "，" + (data.getInt("theme") == 32 ? "深色" : "浅色")
                     + "，底栏 " + (data.getBoolean("tabs") ? TabTint.label(data.getInt("tint")) : "关闭")
-                    + (app == HostApp.WECHAT ? "，聊天栏 " + (data.getBoolean("chat") ? "开" : "关") : "");
+                    + "，聊天栏 " + (data.getBoolean("chat") ? "开" : "关");
             String result = Diagnostics.now() + " · " + version + " · " + event.label;
             if (event == DiagnosticEvent.ATTACHED || event == DiagnosticEvent.MISSING) {
                 result += data.getBoolean("exact") ? "，类名匹配" : "，结构候选 " + data.getInt("matches");

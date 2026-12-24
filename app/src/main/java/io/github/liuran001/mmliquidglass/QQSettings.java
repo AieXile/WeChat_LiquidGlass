@@ -61,6 +61,16 @@ final class QQSettings {
         Method listen = toggle.getMethod("h", CompoundButton.OnCheckedChangeListener.class);
         Object tabs = newSwitch.newInstance(GlassConfig.floatingTabs, null, true);
         Object tabsRow = newRow.newInstance(newLabel.newInstance(HostSettings.TABS), tabs);
+        Object chat = newSwitch.newInstance(GlassConfig.floatingChat, null, true);
+        Object chatRow = newRow.newInstance(newLabel.newInstance(HostSettings.CHAT), chat);
+        listen.invoke(chat, (CompoundButton.OnCheckedChangeListener) (button, value) -> {
+            try {
+                checked.invoke(chat, value);
+                HostSettings.change(GlassConfig.FLOATING_CHAT, value);
+            } catch (ReflectiveOperationException | RuntimeException e) {
+                LiquidGlassModule.logErr("QQ chat update failed", e);
+            }
+        });
         Object colorRow = null;
         Method enabled = null;
         try {
@@ -86,13 +96,14 @@ final class QQSettings {
             }
         });
 
-        Object items = Array.newInstance(item, models.size() + (colorRow == null ? 1 : 2));
+        Object items = Array.newInstance(item, models.size() + (colorRow == null ? 2 : 3));
         int index = 0;
         for (int i = 0; i < models.size(); i++) {
             Array.set(items, index++, models.get(i));
             if (i == channel) {
                 Array.set(items, index++, tabsRow);
                 if (colorRow != null) Array.set(items, index++, colorRow);
+                Array.set(items, index++, chatRow);
             }
         }
         Object groups = Array.newInstance(group, 1);
