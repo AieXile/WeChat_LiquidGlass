@@ -14,7 +14,12 @@ final class QQChatLayout<V> {
     static final String MENU = "com.tencent.mobileqq.aio.widget.RedDotImageView";
     static final String BADGE = "com.tencent.mobileqq.aio.widget.QUIBadgeMosaic";
     static final String BLUR = "com.tencent.qui.quiblurview.QQBlurViewWrapper";
-    static final float INPUT_SIDE_DP = 8f, INPUT_GAP_DP = 3f;
+    static final String INPUT_WRAP = "com.tencent.mobileqq.aio.input.view.InterceptableRelativeLayout";
+    static final String SECTIONS = "com.tencent.qqnt.aio.bottombar.sectionbar.view.InterceptTouchEventRecyclerView";
+    static final String GROUP_SHORTCUTS = "com.tencent.mobileqq.troop.shortcut.ui.DisableParentInterceptFrameLayout";
+    static final String PLUS = "com.tencent.qqnt.pluspanel.ui.PlusPanelContainerGroup";
+    static final float SIDE_DP = 12f;
+    static final float RIM_DP = 6f;
 
     // In both supported builds SplashAIOFragment's entrance factory returns
     // e/i and the exit factory returns m/k. Only exits reuse the last frame.
@@ -30,13 +35,65 @@ final class QQChatLayout<V> {
                 || (original > 0 && Math.abs(measured - original) <= tolerance);
     }
 
-    static float radius(float height, float dp) {
-        return Math.min(24 * dp, height * .5f);
+    // Work in window pixels. Existing space includes QQ's own padding and
+    // any navigation area already removed from the chat window.
+    static int extraBottom(float dp, float corner, int gap, int nav) {
+        if (gap < 0 || gap > 24 * dp || (corner <= 0 && nav <= 0)) return 0;
+        // Leave the stock 8dp on small corners. Some gesture bars report a
+        // smaller inset than the space needed for the pill and its clearance.
+        float target = 8 * dp + Math.min(10 * dp, Math.max(0, (corner - 36 * dp) * .5f));
+        if (nav > 0) target = Math.max(target, Math.max(nav, 18 * dp));
+        return Math.max(0, Math.round(target) - gap);
     }
 
-    static float sendCenter(int width, int height, float dp, boolean rtl) {
-        float inset = INPUT_SIDE_DP * dp + radius(height - 2 * INPUT_GAP_DP * dp, dp);
+    // Use the same radius at all four corners, including above the keyboard.
+    static float dockRadius(float height, float dp, float corner, float gap) {
+        float radius = 26 * dp;
+        if (gap >= 0 && gap <= 28 * dp && corner > gap) {
+            float fitted = corner - (SIDE_DP * dp + gap) * .5f;
+            radius = Math.min(34 * dp, Math.max(22 * dp, fitted));
+        }
+        return Math.min(height * .5f, radius);
+    }
+
+    // A single-line field is too short for two full concentric arcs. Split the
+    // missing radius between side spacing and the ellipse's horizontal radius
+    // so the top tangent stays aligned with the outer corner.
+    static float fieldSpread(float radius, float fieldHeight, float dp) {
+        float deficit = radius - RIM_DP * dp - fieldHeight * .5f;
+        return .5f * Math.max(0, Math.min(deficit, radius - 26 * dp));
+    }
+
+    static float sendCenter(int width, int height, float dp, float radius, boolean rtl) {
+        // Keep the same column for the arrow and expand icon as lines wrap.
+        float inset = SIDE_DP * dp + Math.min(26 * dp, height * .5f)
+                + fieldSpread(radius, 40 * dp, dp);
         return rtl ? inset : width - inset;
+    }
+
+    static float sendHitWidth(int width, float dp) {
+        return Math.min(width, 44 * dp);
+    }
+
+    static float effectCenter(float sendX, float sendWidth, int effectWidth, float dp, boolean rtl) {
+        float separation = (sendWidth + effectWidth) * .5f + dp;
+        return rtl ? sendX + separation : sendX - separation;
+    }
+
+    static float expandCenterY(int rowHeight, int height, float dp) {
+        return Math.min(rowHeight * .5f, Math.max(26 * dp, 10 * dp + height * .5f));
+    }
+
+    // Both rows belong to one surface. A keyboard or panel can move the
+    // shortcut strip away from the editor mid-frame. Never bridge that gap.
+    static int dockHeight(int rowHeight, int toolTop, int toolHeight, int paddingBottom, float dp) {
+        if (toolHeight <= 0 || Math.abs(toolTop - rowHeight) > 4 * dp
+                || toolHeight - paddingBottom < 16 * dp) return rowHeight;
+        return toolTop + toolHeight - Math.max(0, paddingBottom);
+    }
+
+    static float toolInset(int width, int count, float dp) {
+        return count <= 1 ? 0 : Math.min(18 * dp, Math.max(0, (width - count * 44 * dp) * .5f));
     }
 
     // Clamp the scaled visible bounds, not the original touch target.
@@ -55,20 +112,27 @@ final class QQChatLayout<V> {
         V child(V view, int index);
     }
 
-    V messages, title, back, menu, row, editor, send, tools, wallpaper;
+    V messages, title, back, menu, row, editor, send, tools, wallpaper, effect, expand;
+    boolean fullscreen;
+    private V plus;
+    final ArrayList<V> panelIcons = new ArrayList<>();
     final ArrayList<V> blurLayers = new ArrayList<>(2);
-    private boolean multipleTitles, multipleTools, ambiguous;
+    private boolean multipleTitles, multipleTools, multiplePanels, ambiguous;
     private final Tree<V> tree;
 
     QQChatLayout(Tree<V> tree) { this.tree = tree; }
 
     boolean locate(V root) {
-        messages = title = back = menu = row = editor = send = tools = wallpaper = null;
+        messages = title = back = menu = row = editor = send = tools = wallpaper = plus = null;
+        effect = expand = null;
+        fullscreen = false;
         blurLayers.clear();
-        multipleTitles = multipleTools = ambiguous = false;
+        panelIcons.clear();
+        multipleTitles = multipleTools = multiplePanels = ambiguous = false;
         if (!ROOT.equals(tree.type(root))) return false;
         visit(root, null);
         if (multipleTools) tools = null;
+        if (!ambiguous && !multiplePanels && plus != null) collectPanelIcons(plus);
         if (multipleTitles || back == null || menu == null) title = null;
         return !ambiguous && messages != null && row != null;
     }
@@ -99,6 +163,9 @@ final class QQChatLayout<V> {
                     menu = child;
                 }
             }
+        } else if (PLUS.equals(type)) {
+            if (plus != null) multiplePanels = true;
+            plus = v;
         } else if (TOOLS.equals(type)) {
             if (tools != null) multipleTools = true;
             tools = v;
@@ -110,6 +177,30 @@ final class QQChatLayout<V> {
         } else if (parent == null || !ROOT.equals(type)) {
             for (int i = 0, n = tree.count(v); i < n; i++) visit(tree.child(v, i), v);
         }
+    }
+
+    // QQ keeps adjacent pages attached. Only collect the tile under RedTouch,
+    // never the badge next to it or the ImageViews in the message list.
+    private void collectPanelIcons(V panel) {
+        for (int i = 0; i < tree.count(panel); i++) {
+            V pager = tree.child(panel, i);
+            if (!"com.tencent.mobileqq.widget.QQViewPager".equals(tree.type(pager))) continue;
+            for (int j = 0; j < tree.count(pager); j++) {
+                V grid = firstChild(tree.child(pager, j), "android.widget.FrameLayout");
+                if (grid == null || !"androidx.recyclerview.widget.RecyclerView".equals(tree.type(grid))) continue;
+                for (int k = 0; k < tree.count(grid); k++) {
+                    V column = firstChild(tree.child(grid, k), "android.widget.RelativeLayout");
+                    V badge = firstChild(column, "android.widget.LinearLayout");
+                    V icon = firstChild(badge, "com.tencent.mobileqq.tianshu.ui.RedTouch");
+                    if (icon != null && "android.widget.ImageView".equals(tree.type(icon))) panelIcons.add(icon);
+                }
+            }
+        }
+    }
+
+    private V firstChild(V parent, String type) {
+        return parent != null && type.equals(tree.type(parent)) && tree.count(parent) > 0
+                ? tree.child(parent, 0) : null;
     }
 
     // QQ lazily adds inline tools while editing and retains them, even GONE,
@@ -133,6 +224,32 @@ final class QQChatLayout<V> {
         }
         if (found == null) return false;
         send = found;
+        if (!compact) {
+            effect = inlineTool(parent, "android.widget.LinearLayout", "android.widget.ImageButton", "kc");
+            expand = inlineTool(parent, "android.widget.RelativeLayout", "android.widget.ImageView", "mx_");
+            // Full-screen editing replaces the lower shortcut strip with a
+            // toolbar inside the row and reuses the expand icon for collapse.
+            for (int i = 0; expand != null && i < tree.count(parent); i++) {
+                V child = tree.child(parent, i);
+                if (tree.visible(child) && "android.widget.LinearLayout".equals(tree.type(child))
+                        && "ttd".equals(tree.id(child))) fullscreen = true;
+            }
+        }
         return true;
+    }
+
+    // QQ 17090 inserts these wrappers lazily. Move the wrapper so the native
+    // click target and the icon remain together, even after edits or recycling.
+    private V inlineTool(V parent, String wrapper, String iconType, String iconId) {
+        V match = null;
+        for (int i = 0; i < tree.count(parent); i++) {
+            V child = tree.child(parent, i);
+            if (!tree.visible(child) || tree.count(child) != 1 || !wrapper.equals(tree.type(child))) continue;
+            V icon = tree.child(child, 0);
+            if (!iconType.equals(tree.type(icon)) || !iconId.equals(tree.id(icon))) continue;
+            if (match != null) return null;
+            match = child;
+        }
+        return match;
     }
 }

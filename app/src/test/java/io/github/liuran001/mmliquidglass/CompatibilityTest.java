@@ -118,6 +118,20 @@ public final class CompatibilityTest {
         assert layout.menu == menu && layout.back == back && layout.title == title;
         assert layout.tools == tools && layout.wallpaper == wallpaper;
         assert layout.blurLayers.size() == 2 && layout.blurLayers.contains(upper) && layout.blurLayers.contains(lower);
+        Node icon = new Node("android.widget.ImageView");
+        Node badge = new Node("com.tencent.mobileqq.tianshu.ui.RedTouch", icon, extra);
+        Node tile = new Node("android.widget.RelativeLayout", new Node("android.widget.LinearLayout", badge), extra);
+        Node grid = new Node("androidx.recyclerview.widget.RecyclerView", tile, extra, new Node(tile.type));
+        Node page = new Node("android.widget.FrameLayout", grid);
+        Node panel = new Node(QQChatLayout.PLUS, new Node("com.tencent.mobileqq.widget.QQViewPager", page), compact);
+        Node expanded = new Node(QQChatLayout.ROOT, normal, list, panel);
+        assert layout.locate(expanded) && layout.panelIcons.size() == 1 && layout.panelIcons.get(0) == icon;
+        panel.visible = false;
+        assert layout.locate(expanded) && layout.panelIcons.isEmpty();
+        panel.visible = true;
+        assert layout.locate(new Node(QQChatLayout.ROOT, normal, list, panel, panel)) && layout.panelIcons.isEmpty();
+        assert layout.locate(new Node(QQChatLayout.ROOT, normal, new Node(QQChatLayout.LIST, panel)));
+        assert layout.panelIcons.isEmpty();
         call.end = true;
         assert layout.locate(root) && layout.title == null;
         call.end = false;
@@ -136,13 +150,30 @@ public final class CompatibilityTest {
         send.id = "send_btn";
         assert layout.locate(root) && layout.title == title;
         Node inline = new Node("android.widget.LinearLayout", new Node("android.widget.ImageButton"));
-        Node edited = new Node(normal.type, field, send, inline);
+        inline.children[0].id = "kc";
+        Node more = new Node("android.widget.RelativeLayout", new Node("android.widget.ImageView"));
+        more.children[0].id = "mx_";
+        Node actions = new Node("android.widget.LinearLayout", extra, extra, extra);
+        actions.id = "ttd";
+        actions.visible = false;
+        Node edited = new Node(normal.type, field, send, inline, more, actions);
         Node editing = new Node(QQChatLayout.ROOT, list, title, edited, tools);
         for (boolean visible : new boolean[]{true, false, true, false}) {
             inline.visible = visible;
+            more.visible = !visible;
             assert layout.locate(editing) && layout.title == title && layout.send == send;
             assert layout.row == edited && layout.editor == field && layout.tools == tools;
+            assert layout.effect == (visible ? inline : null) && layout.expand == (visible ? null : more);
+            assert !layout.fullscreen;
         }
+        actions.visible = true;
+        assert layout.locate(editing) && layout.fullscreen;
+        actions.visible = false;
+        assert layout.locate(editing) && !layout.fullscreen && layout.expand == more;
+        assert layout.locate(new Node(QQChatLayout.ROOT, list, new Node(normal.type, field, send, more, more)));
+        assert layout.expand == null;
+        more.children[0].id = "unknown";
+        assert layout.locate(editing) && layout.expand == null;
         assert layout.locate(new Node(QQChatLayout.ROOT, list, new Node(normal.type, inline, field, send)));
         assert !layout.locate(new Node(QQChatLayout.ROOT, list, new Node(normal.type, field, send, send)));
         assert !layout.locate(new Node(QQChatLayout.ROOT, list, new Node(normal.type, field, inline)));
@@ -152,11 +183,6 @@ public final class CompatibilityTest {
         // Meizu 21, 17090. The badge extends to x=153 and the additional
         // right action starts at x=875. Respect the bounds of both groups.
         float dp = 2.7f, radius = ChatHeaderGeometry.BUTTON_DP * dp / 2;
-        float send = QQChatLayout.sendCenter(1080, 145, dp, false);
-        float gap = 1080 - 8 * dp - (send + 113 * .5f);
-        assert Math.abs(gap - ((145 - 113) * .5f - 3 * dp)) < .01f;
-        assert Math.abs(QQChatLayout.sendCenter(1080, 145, dp, true) + send - 1080) < .01f;
-        assert Math.abs(QQChatLayout.sendCenter(1080, 250, dp, false) - (1080 - 32 * dp)) < .01f;
         for (float drag : new float[]{-100, -10, 0, 10, 100}) {
             for (float[] edge : new float[][]{
                     {932, 1056, 24, 1056}, {10, 135, 6, 139}, // send
@@ -188,8 +214,94 @@ public final class CompatibilityTest {
         assert ChatHeaderGeometry.nameWidth(1080, 200, 950, 48) == 632;
     }
 
+    private static void checkQQDock() {
+        float sendX = QQChatLayout.sendCenter(1080, 145, 2.7f, 26 * 2.7f, false);
+        float wideSendX = QQChatLayout.sendCenter(1080, 145, 2.7f, 34 * 2.7f, false);
+        assert Math.abs(sendX - wideSendX - 4 * 2.7f) < .01f;
+        float hit = QQChatLayout.sendHitWidth(194, 2.7f);
+        float effect = QQChatLayout.effectCenter(sendX, hit, 81, 2.7f, false);
+        assert effect - 40.5f > 811 && effect + 40.5f < sendX - hit / 2;
+        assert QQChatLayout.effectCenter(wideSendX, hit, 81, 2.7f, false) - 40.5f > 811;
+        assert Math.abs(QQChatLayout.effectCenter(1080 - sendX, hit, 81, 2.7f, true) + effect - 1080) < .01f;
+        assert QQChatLayout.sendHitWidth(100, 2.7f) == 100;
+        assert QQChatLayout.extraBottom(2.7f, 97, 22, 0) == 0;
+        assert QQChatLayout.extraBottom(2.7f, 156, 22, 0) == 27;
+        assert QQChatLayout.extraBottom(2.7f, 156, 859, 0) == 0;
+        assert QQChatLayout.extraBottom(2.7f, 156, 130, 130) == 0;
+        assert QQChatLayout.extraBottom(2.7f, 0, 0, 0) == 0;
+        assert QQChatLayout.extraBottom(2.7f, 0, 22, 54) == 32;
+        int lift = QQChatLayout.extraBottom(2.7f, 157, 22, 54);
+        assert lift == 32 && QQChatLayout.extraBottom(2.7f, 157, 22 + lift, 54) == 0;
+        assert QQChatLayout.dockHeight(145, 145, 118 + lift, 22 + lift, 2.7f) == 241;
+        assert QQChatLayout.dockRadius(238, 2.7f, 97, -1) == 26 * 2.7f;
+        assert Math.abs(QQChatLayout.dockRadius(238, 2.7f, 97, 22) - 69.8f) < .01f;
+        assert QQChatLayout.dockRadius(238, 2.7f, 157, 54) == 34 * 2.7f;
+        assert QQChatLayout.dockRadius(238, 2.7f, 0, 0) == 26 * 2.7f;
+        assert QQChatLayout.dockRadius(238, 2.7f, 157, 859) == 26 * 2.7f;
+        assert QQChatLayout.dockRadius(100, 1, 42, 12) == 30;
+        assert QQChatLayout.dockRadius(100, 1, 54, 12) == 34;
+        for (int h : new int[]{308, 369, 430}) {
+            float expand = QQChatLayout.expandCenterY(h, 62, 2.7f);
+            assert expand - 31 > 19 && expand + 31 < h - 129;
+            assert QQChatLayout.sendCenter(1080, h, 2.7f, 26 * 2.7f, false) == sendX;
+            assert QQChatLayout.sendCenter(1080, h, 2.7f, 34 * 2.7f, false) == wideSendX;
+        }
+        // QQ 17090, Meizu 21. 22px of the 118px tool row belong to navigation.
+        assert QQChatLayout.dockHeight(145, 145, 118, 22, 2.7f) == 241;
+        assert QQChatLayout.dockHeight(145, 982, 118, 22, 2.7f) == 145;
+        assert QQChatLayout.dockHeight(145, 145, 0, 0, 2.7f) == 145;
+        assert QQChatLayout.dockHeight(145, 145, 118, 118, 2.7f) == 145;
+        for (float dp : new float[]{1, 1.5f, 2, 2.7f, 2.75f, 3, 4}) {
+            // Large screen corners with a visible gesture bar, single and multi-line.
+            assert QQChatLayout.dockRadius(88 * dp, dp, 58 * dp, 20 * dp) == 34 * dp;
+            assert QQChatLayout.dockRadius(155 * dp, dp, 58 * dp, 20 * dp) == 34 * dp;
+            assert QQChatLayout.fieldSpread(26 * dp, 40 * dp, dp) == 0;
+            assert QQChatLayout.fieldSpread(34 * dp, 60 * dp, dp) == 0;
+            for (int arc = 26; arc <= 34; arc++) {
+                float radius = arc * dp;
+                float spread = QQChatLayout.fieldSpread(radius, 40 * dp, dp);
+                float x = QQChatLayout.RIM_DP * dp + spread;
+                float ry = 20 * dp, rx = ry + spread;
+                assert Math.abs(x + rx - radius) < .01f;
+                // Sample the actual ellipse against the outer circle. The
+                // 34dp corner used to leave only 2.7dp at the diagonal.
+                for (int angle = 0; angle <= 90; angle++) {
+                    double a = Math.toRadians(angle);
+                    double dx = rx * Math.sin(a);
+                    double dy = radius - QQChatLayout.RIM_DP * dp - ry + ry * Math.cos(a);
+                    assert radius - Math.hypot(dx, dy) >= 5.8f * dp;
+                }
+            }
+            for (int widthDp : new int[]{280, 320, 360, 400, 600}) {
+                int width = Math.round(widthDp * dp);
+                for (int count : new int[]{0, 1, 3, 6, 8}) {
+                    float pad = QQChatLayout.toolInset(width, count, dp);
+                    assert pad >= 0 && pad <= 18 * dp;
+                    if (width >= count * 44 * dp) assert width - 2 * pad >= count * 44 * dp;
+                    else assert pad == 0;
+                }
+                for (int h : new int[]{48, 54, 77, 155}) {
+                    int row = Math.round(dp * h);
+                    float x = QQChatLayout.sendCenter(width, row, dp, 34 * dp, false);
+                    assert Math.abs(QQChatLayout.sendCenter(width, row, dp, 34 * dp, true) + x - width) < .01f;
+                    assert x + (17 + 6 + QQChatLayout.SIDE_DP) * dp <= width;
+                    for (float corner : new float[]{0, 18, 36, 50, 64}) {
+                        assert QQChatLayout.dockRadius(row, dp, 0, 0) <= row * .5f;
+                        assert QQChatLayout.dockRadius(row, dp, corner * dp, 8 * dp) <= row * .5f;
+                    }
+                    int tools = Math.round(dp * 42);
+                    for (int offset = -20; offset <= 20; offset++) {
+                        int total = QQChatLayout.dockHeight(row, row + offset, tools, 0, dp);
+                        assert total == (Math.abs(offset) <= 4 * dp ? row + offset + tools : row);
+                    }
+                }
+            }
+        }
+    }
+
     public static void main(String[] args) throws Exception {
         checkQQChat();
+        checkQQDock();
         checkQQHeader();
         int[] qqSpace = {0, 0};
         ChatViewportGeometry.reserveEdges(qqSpace, 227, 264);
@@ -198,6 +310,25 @@ public final class CompatibilityTest {
         qqSpace[0] = 1849;
         ChatViewportGeometry.reserveEdges(qqSpace, 227, 355);
         assert qqSpace[0] == 1849 && qqSpace[1] == 355;
+
+        assert !SwipeGeometry.horizontal(-8, 1, 8);
+        assert !SwipeGeometry.horizontal(-40, 38, 8);
+        assert SwipeGeometry.horizontal(-50, 12, 8);
+        assert SwipeGeometry.horizontal(50, 12, 8);
+        assert SwipeGeometry.reveal(-10, 200) == 0;
+        assert SwipeGeometry.reveal(101, 200) == 101;
+        assert SwipeGeometry.reveal(600, 200) > 200 && SwipeGeometry.reveal(600, 200) < 236;
+        assert !SwipeGeometry.open(55, 200, 0, false);
+        assert SwipeGeometry.open(55, 200, -750, false);
+        assert SwipeGeometry.open(100, 200, 0, false);
+        assert !SwipeGeometry.open(100, 200, 0, true);
+        assert !SwipeGeometry.open(173, 200, 700, true);
+        assert SwipeGeometry.action(-1, 200) == -1;
+        assert SwipeGeometry.action(55, 200) == 2;
+        assert SwipeGeometry.action(56, 200) == 1;
+        assert SwipeGeometry.action(121, 200) == 0;
+        assert SwipeGeometry.action(200, 200) == -1;
+
         // WeChat 3220 consumes the positive bottom gap before lifting the list.
         // Layout and computeScroll must agree even if the footer changes size.
         for (int frame = 0; frame <= 1674; frame++) {
@@ -279,6 +410,12 @@ public final class CompatibilityTest {
         assert TabTint.nightInk(TabTint.BLACK) == 0xffffffff;
         assert TabTint.nightInk(TabTint.ORIGINAL) == 0xffffffff;
         assert TabTint.nightInk(0xffffeeaa) == 0xffffeeaa;
+        assert TabTint.sendTint(TabTint.ORIGINAL, true) == TabTint.ORIGINAL;
+        assert TabTint.sendTint(0xff7653cf, false) == 0xff7653cf;
+        assert TabTint.sendTint(0xff7653cf, true) == TabTint.nightInk(0xff7653cf);
+        assert TabTint.blend(0xff66758c, 0xff121212, 0) == 0xff66758c;
+        assert TabTint.blend(0xff66758c, 0xff121212, 1) == 0xff121212;
+        assert TabTint.blend(TabTint.BLACK, 0xffffffff, .5f) == 0xff808080;
         assert (TabTint.nightInk(0xff000077) & 255) > 0x77;
         assert !DiagnosticEvent.OFF.failure && !DiagnosticEvent.ATTACHED.failure;
         assert DiagnosticEvent.MISSING.failure && DiagnosticEvent.COLOR_ERROR.failure;

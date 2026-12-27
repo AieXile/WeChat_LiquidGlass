@@ -31,7 +31,7 @@ final class TabColorPicker {
     private boolean syncing;
 
     static void open(View row, Runnable refresh) {
-        if (!GlassConfig.floatingTabs || !row.isAttachedToWindow()) return;
+        if (!HostSettings.colorEnabled() || !row.isAttachedToWindow()) return;
         try {
             new TabColorPicker(row, refresh);
         } catch (RuntimeException e) {
@@ -41,7 +41,7 @@ final class TabColorPicker {
     }
 
     private static Boolean rowIsDark(View row) {
-        if (row instanceof TextView && HostSettings.COLOR.contentEquals(((TextView) row).getText()))
+        if (row instanceof TextView && HostSettings.colorLabel().contentEquals(((TextView) row).getText()))
             return Color.luminance(((TextView) row).getCurrentTextColor()) > .5;
         if (row instanceof ViewGroup) {
             ViewGroup group = (ViewGroup) row;
@@ -56,7 +56,7 @@ final class TabColorPicker {
     private TabColorPicker(View row, Runnable refresh) {
         Boolean dark = rowIsDark(row);
         dialog = new GlassDialog(row.getContext(), dark != null ? dark : GlassDialog.night(row.getContext()),
-                HostSettings.COLOR);
+                HostSettings.colorLabel());
         Context context = dialog.getContext();
         density = context.getResources().getDisplayMetrics().density;
         LinearLayout panel = dialog.panel;

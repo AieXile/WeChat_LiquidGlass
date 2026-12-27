@@ -84,7 +84,7 @@ final class QQChatViewport extends Drawable {
         int inputHeight = views.row.getHeight() + 2;
         if (views.row.getParent() instanceof View && views.row.getParent().getParent() instanceof View) {
             View container = (View) views.row.getParent().getParent();
-            if ("com.tencent.mobileqq.aio.input.view.InterceptableRelativeLayout".equals(container.getClass().getName())) {
+            if (QQChatLayout.INPUT_WRAP.equals(container.getClass().getName())) {
                 inputHeight = Math.max(inputHeight, container.getHeight());
             }
         }

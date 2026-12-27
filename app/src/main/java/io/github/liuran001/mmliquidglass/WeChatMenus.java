@@ -11,6 +11,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewTreeObserver;
 import android.widget.ImageView;
+import android.widget.ListView;
 import android.widget.PopupWindow;
 import android.widget.TextView;
 import java.util.ArrayList;
@@ -21,6 +22,8 @@ final class WeChatMenus implements View.OnAttachStateChangeListener, ViewTreeObs
     private final PopupWindow popup;
     private final View content, host;
     private final ArrayList<Runnable> undo = new ArrayList<>();
+    private final IdentityHashMap<TextView, ColorStateList> textStates = new IdentityHashMap<>();
+    private final IdentityHashMap<ImageView, IconState> iconStates = new IdentityHashMap<>();
 
     static void install() {
         for (String name : new String[]{"showAtLocation", "showAsDropDown"}) {
@@ -30,6 +33,7 @@ final class WeChatMenus implements View.OnAttachStateChangeListener, ViewTreeObs
                     if (!GlassConfig.floatingChat && !GlassConfig.floatingTabs) return;
                     View anchor = (View) chain.getArg(0);
                     PopupWindow popup = (PopupWindow) chain.getThisObject();
+                    if (ConversationMenu.capture(popup)) return;
                     View view = popup.getContentView();
                     if (anchor != null && view != null && view.getTag(TAG) == null && view instanceof ViewGroup
                             && anchor.getRootView() != view.getRootView()) {
@@ -64,17 +68,20 @@ final class WeChatMenus implements View.OnAttachStateChangeListener, ViewTreeObs
 
     private boolean style() {
         View grid = content.findViewById(WeChatLayout.id(content, "kz_"));
-        boolean chat = grid instanceof ViewGroup && grid.findViewById(WeChatLayout.id(content, "jh3")) != null;
+        boolean chat = grid instanceof ViewGroup && (grid.findViewById(WeChatLayout.id(content, "jh3")) != null
+                || grid.findViewById(WeChatLayout.id(content, "jh2")) != null);
         View row = content.findViewById(WeChatLayout.id(content, chat ? "cg7" : "m7g"));
-        if (row == null || !(row.getParent() instanceof ViewGroup)) return false;
+        if (row == null) return !chat && GlassConfig.floatingTabs && styleConversation();
+        if (!(row.getParent() instanceof ViewGroup)) return false;
         if (chat ? !GlassConfig.floatingChat : !GlassConfig.floatingTabs) return false;
         ViewGroup card = chat ? (ViewGroup) grid : (ViewGroup) row.getParent();
         if (!chat && card.getChildCount() != 4) return false;
         if (card.getWidth() <= 0 || card.getHeight() <= 0) return false;
         ArrayList<View> items = new ArrayList<>();
         collect(card, row.getId(), items);
-        if (items.size() < (chat ? 2 : 4) || items.size() > 20) return false;
+        if (items.size() < (chat ? 1 : 4) || items.size() > 20) return false;
         int label = WeChatLayout.id(content, "obc");
+        int icon = WeChatLayout.id(content, "h5n");
         int divider = WeChatLayout.id(content, "d21");
         for (View item : items) {
             // Obfuscated popup adapter names change. Verify the direct rows
@@ -82,18 +89,16 @@ final class WeChatMenus implements View.OnAttachStateChangeListener, ViewTreeObs
             if (!chat && !card.getClass().getSimpleName().equals("z3")
                     && (item.getParent() != card || !(item.findViewById(divider) instanceof ImageView))) return false;
             if (!(item.findViewById(label) instanceof TextView)
-                    || collectIcons(item, (TextView) item.findViewById(label)).isEmpty()) return false;
+                    || !(item.findViewById(icon) instanceof ImageView)) return false;
         }
 
         boolean dark = WeChatLayout.night(content);
         float dp = card.getResources().getDisplayMetrics().density;
-        // The adapter can replace the drawable after the row has been laid out.
-        // Re-apply the tint before every draw so a later bind cannot restore a
-        // white icon in light mode.
+        // Search suggestions arrive after the initial grid. Their icon and
+        // two labels can live outside cg7 and have different resource ids.
         IdentityHashMap<View, Boolean> styled = new IdentityHashMap<>();
-        IdentityHashMap<TextView, ColorStateList> textStates = new IdentityHashMap<>();
-        IdentityHashMap<ImageView, IconState> iconStates = new IdentityHashMap<>();
         ViewTreeObserver.OnPreDrawListener refresh = () -> {
+            if (chat) tintGrid(card, row.getId(), label, dark, false);
             items.clear();
             collect(card, row.getId(), items);
             for (int i = 0; i < items.size(); i++) {
@@ -101,23 +106,21 @@ final class WeChatMenus implements View.OnAttachStateChangeListener, ViewTreeObs
                 View title = item.findViewById(label);
                 if (!(title instanceof TextView)) continue;
                 TextView text = (TextView) title;
-                ArrayList<ImageView> icons = collectIcons(item, text);
-                if (icons.isEmpty()) continue;
                 if (!styled.containsKey(item)) {
                     styled.put(item, true);
-                    styleItem(item, text, icons, chat, dark, dp);
+                    styleItem(item, text, chat, dark, dp);
                     if (!chat) hide(item.findViewById(divider));
                 }
-                applyText(text, ink(text, chat, dark), textStates);
-                for (ImageView image : icons) applyIcon(image, ink(text, chat, dark), dark, iconStates);
+                if (!chat) {
+                    int color = ink(text, false, dark);
+                    applyText(text, color);
+                    View image = item.findViewById(icon);
+                    if (image instanceof ImageView) applyIcon((ImageView) image, color);
+                }
             }
             return true;
         };
-        card.getViewTreeObserver().addOnPreDrawListener(refresh);
-        undo.add(() -> {
-            if (card.getViewTreeObserver().isAlive()) card.getViewTreeObserver().removeOnPreDrawListener(refresh);
-        });
-        refresh.onPreDraw();
+        observe(card, refresh);
         if (chat) {
             hide(content.findViewById(WeChatLayout.id(content, "co5")));
             hide(content.findViewById(WeChatLayout.id(content, "co6")));
@@ -133,6 +136,42 @@ final class WeChatMenus implements View.OnAttachStateChangeListener, ViewTreeObs
             background((View) card.getParent(), null);
         }
 
+        return surface(card, dark, dp);
+    }
+
+    private void observe(View card, ViewTreeObserver.OnPreDrawListener refresh) {
+        ViewTreeObserver observer = card.getViewTreeObserver();
+        observer.addOnPreDrawListener(refresh);
+        undo.add(() -> {
+            if (observer.isAlive()) observer.removeOnPreDrawListener(refresh);
+        });
+        refresh.onPreDraw();
+    }
+
+    private boolean styleConversation() {
+        ViewGroup wrapper = (ViewGroup) content;
+        if (wrapper.getChildCount() != 1 || !(wrapper.getChildAt(0) instanceof ListView)) return false;
+        ListView list = (ListView) wrapper.getChildAt(0);
+        if (list.getChildCount() < 2 || list.getChildCount() != list.getCount()) return false;
+        boolean known = false;
+        for (int i = 0; i < list.getChildCount(); i++) {
+            if (!(list.getChildAt(i) instanceof TextView)) return false;
+            CharSequence label = ((TextView) list.getChildAt(i)).getText();
+            known |= "置顶该聊天".contentEquals(label) || "取消置顶".contentEquals(label)
+                    || "不显示该聊天".contentEquals(label) || "删除该聊天".contentEquals(label);
+        }
+        if (!known || list.getWidth() <= 0 || list.getHeight() <= 0) return false;
+        boolean dark = WeChatLayout.night(list);
+        float dp = list.getResources().getDisplayMetrics().density;
+        background(wrapper, null);
+        for (int i = 0; i < list.getChildCount(); i++) {
+            TextView item = (TextView) list.getChildAt(i);
+            applyText(item, ink(item, true, dark));
+        }
+        return surface(list, dark, dp);
+    }
+
+    private boolean surface(View card, boolean dark, float dp) {
         float radius = Math.min(24 * dp, Math.min(card.getWidth(), card.getHeight()) * .38f);
         Drawable surface = null;
         if (Build.VERSION.SDK_INT >= 31 && host.isAttachedToWindow() && host.isHardwareAccelerated()
@@ -173,17 +212,37 @@ final class WeChatMenus implements View.OnAttachStateChangeListener, ViewTreeObs
         view.setPadding(l, t, r, b);
     }
 
-    private int ink(TextView title, boolean chat, boolean dark) {
-        // Leave badges, secondary labels and the press background out of the tint.
-        CharSequence text = title.getText();
-        boolean delete = chat && ("删除".contentEquals(text) || "刪除".contentEquals(text)
-                || "Delete".contentEquals(text));
-        return delete ? (dark ? 0xffffa4a4 : 0xff960e20) : (dark ? 0xfff5f5f7 : 0xff16171b);
+    private static boolean delete(CharSequence text) {
+        return "删除".contentEquals(text) || "刪除".contentEquals(text)
+                || "Delete".contentEquals(text) || "删除该聊天".contentEquals(text);
     }
 
-    private void styleItem(View item, TextView title, ArrayList<ImageView> icons,
-                           boolean chat, boolean dark, float dp) {
-        int color = ink(title, chat, dark);
+    private static int ink(TextView title, boolean chat, boolean dark) {
+        return chat && delete(title.getText()) ? (dark ? 0xffff9fa5 : 0xffbd1e32)
+                : (dark ? 0xfff5f5f7 : 0xff16171b);
+    }
+
+    private void tintGrid(View view, int rowId, int labelId, boolean dark, boolean destructive) {
+        if (view.getVisibility() != View.VISIBLE) return;
+        if (view.getId() == rowId) {
+            View title = view.findViewById(labelId);
+            destructive = title instanceof TextView && delete(((TextView) title).getText());
+        }
+        int color = destructive ? (dark ? 0xffff9fa5 : 0xffbd1e32) : (dark ? 0xfff5f5f7 : 0xff16171b);
+        if (view instanceof TextView) {
+            if (view.getId() != labelId && !destructive) color = dark ? 0xffccd0db : 0xff444956;
+            applyText((TextView) view, color);
+        } else if (view instanceof ImageView) {
+            if (view.getWidth() > 0 && view.getHeight() > 0) applyIcon((ImageView) view, color);
+        } else if (view instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) view;
+            for (int i = 0; i < group.getChildCount(); i++) {
+                tintGrid(group.getChildAt(i), rowId, labelId, dark, destructive);
+            }
+        }
+    }
+
+    private void styleItem(View item, TextView title, boolean chat, boolean dark, float dp) {
 
         // Chat cells receive pressed state on the wrapper around cg7.
         View target = item;
@@ -195,9 +254,7 @@ final class WeChatMenus implements View.OnAttachStateChangeListener, ViewTreeObs
             }
         }
         StateListDrawable states = new StateListDrawable();
-        boolean delete = chat && ("删除".contentEquals(title.getText())
-                || "刪除".contentEquals(title.getText()) || "Delete".contentEquals(title.getText()));
-        color = delete ? 0x20ff4545 : dark ? 0x26ffffff : 0x180e1828;
+        int color = chat && delete(title.getText()) ? 0x20ff4545 : dark ? 0x26ffffff : 0x180e1828;
         int x = Math.round((chat ? 2 : 5) * dp), y = Math.round((chat ? 4 : 2) * dp);
         for (int state : new int[]{android.R.attr.state_pressed, android.R.attr.state_focused,
                 android.R.attr.state_hovered}) {
@@ -210,72 +267,72 @@ final class WeChatMenus implements View.OnAttachStateChangeListener, ViewTreeObs
         background(target, states);
     }
 
-    private void applyText(TextView title, int color, IdentityHashMap<TextView, ColorStateList> states) {
-        if (!states.containsKey(title)) {
+    private void applyText(TextView title, int color) {
+        if (!textStates.containsKey(title)) {
             ColorStateList old = title.getTextColors();
-            states.put(title, old);
+            textStates.put(title, old);
             undo.add(() -> title.setTextColor(old));
         }
-        title.setTextColor(color);
+        if (title.getCurrentTextColor() != color) title.setTextColor(color);
     }
 
-    private void applyIcon(ImageView icon, int color, boolean dark,
-                           IdentityHashMap<ImageView, IconState> states) {
-        if (!states.containsKey(icon)) {
-            IconState old = new IconState(icon);
-            states.put(icon, old);
-            undo.add(() -> old.restore(icon));
+    private void applyIcon(ImageView icon, int color) {
+        IconState state = iconStates.get(icon);
+        if (state == null) {
+            state = new IconState(icon);
+            iconStates.put(icon, state);
+            undo.add(state::restore);
         }
-        // Apply both drawable tint and a layer filter. WeImageView versions
-        // differ in which drawing path they use, while the layer filter covers
-        // custom path rendering as well.
-        icon.setColorFilter(color, PorterDuff.Mode.SRC_IN);
-        icon.setImageTintList(ColorStateList.valueOf(color));
-        icon.setImageTintMode(PorterDuff.Mode.SRC_IN);
-        if (!dark && icon.getLayerType() != View.LAYER_TYPE_SOFTWARE) {
-            Paint paint = new Paint();
-            paint.setColorFilter(new PorterDuffColorFilter(color, PorterDuff.Mode.SRC_IN));
-            icon.setLayerType(View.LAYER_TYPE_SOFTWARE, paint);
-        }
+        state.apply(color);
     }
 
-    private static ArrayList<ImageView> collectIcons(View root, TextView title) {
-        ArrayList<ImageView> result = new ArrayList<>();
-        collectIcons(root, title, result);
-        return result;
-    }
-
-    private static void collectIcons(View view, TextView title, ArrayList<ImageView> result) {
-        if (view instanceof ImageView && view != title && view.getVisibility() == View.VISIBLE
-                && view.getWidth() > 0 && view.getHeight() > 0) {
-            result.add((ImageView) view);
-        }
-        if (view instanceof ViewGroup) {
-            ViewGroup group = (ViewGroup) view;
-            for (int i = 0; i < group.getChildCount(); i++) {
-                collectIcons(group.getChildAt(i), title, result);
-            }
-        }
-    }
-
+    // Tint the composited glyph. WeImageView can draw its own path and can
+    // replace its drawable after binding. Avoid invalidating it on every frame.
     private static final class IconState {
-        private final ColorFilter colorFilter;
-        private final ColorStateList tint;
-        private final PorterDuff.Mode tintMode;
+        private final ImageView view;
         private final int layerType;
+        private final ColorFilter oldFilter;
+        private final ColorStateList oldTint;
+        private final PorterDuff.Mode oldMode;
+        private final Paint paint = new Paint();
+        private boolean settling;
+        private ColorStateList tint;
+        private Drawable drawable;
+        private int applied;
 
         IconState(ImageView image) {
-            colorFilter = image.getColorFilter();
-            tint = image.getImageTintList();
-            tintMode = image.getImageTintMode();
+            view = image;
             layerType = image.getLayerType();
+            oldFilter = image.getColorFilter();
+            oldTint = image.getImageTintList();
+            oldMode = image.getImageTintMode();
         }
 
-        void restore(ImageView image) {
-            image.setColorFilter(colorFilter);
-            image.setImageTintList(tint);
-            image.setImageTintMode(tintMode);
-            image.setLayerType(layerType, null);
+        void apply(int color) {
+            boolean changed = applied != color;
+            if (changed) {
+                applied = color;
+                tint = ColorStateList.valueOf(color);
+                paint.setColorFilter(new PorterDuffColorFilter(color, PorterDuff.Mode.SRC_IN));
+            }
+            boolean rebound = changed || drawable != view.getDrawable();
+            // WeImageView installs its own white tint during its first draw.
+            // Let that pass finish, then correct once without a redraw loop.
+            if (rebound || settling) {
+                settling = rebound;
+                view.setColorFilter(color, PorterDuff.Mode.SRC_IN);
+                view.setImageTintList(tint);
+                view.setImageTintMode(PorterDuff.Mode.SRC_IN);
+                drawable = view.getDrawable();
+                view.setLayerType(View.LAYER_TYPE_SOFTWARE, paint);
+            }
+        }
+
+        void restore() {
+            view.setColorFilter(oldFilter);
+            view.setImageTintList(oldTint);
+            view.setImageTintMode(oldMode);
+            view.setLayerType(layerType, null);
         }
     }
 

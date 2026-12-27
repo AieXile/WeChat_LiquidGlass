@@ -20,6 +20,19 @@ final class TabTint {
         return color == ORIGINAL ? "跟随应用" : String.format(Locale.ROOT, "#%06X", color & 0xffffff);
     }
 
+    static int sendTint(int color, boolean night) {
+        return night && color != ORIGINAL ? nightInk(color) : color;
+    }
+
+    static int blend(int from, int to, float amount) {
+        int rgb = BLACK;
+        for (int shift = 0; shift <= 16; shift += 8) {
+            int a = (from >>> shift) & 255, b = (to >>> shift) & 255;
+            rgb |= Math.round(a + (b - a) * amount) << shift;
+        }
+        return rgb;
+    }
+
     // Preserve the selected RGB in preferences. Lift dark ink only for the night surface.
     static int nightInk(int color) {
         if (color == BLACK || color == ORIGINAL) return 0xffffffff;

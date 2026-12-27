@@ -15,41 +15,19 @@ import android.view.View;
 import android.view.ViewGroup;
 import java.util.ArrayList;
 
-// Draw all four shadows together in the chat controls' common parent. No
-// per-row clipping, and neither lower shadow can darken its neighbour's lens.
+// The header and dock share an unclipped shadow layer outside their lenses.
 @androidx.annotation.RequiresApi(31)
 final class QQChatShadows extends Drawable {
     private final ViewGroup host;
     private final float dp;
     private final int pad;
     private final Paint ink = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final ArrayList<Shape> shapes = new ArrayList<>(4);
+    private final ArrayList<Shape> shapes = new ArrayList<>(3);
     private final Path interiors = new Path();
     private final int[] origin = new int[2], pos = new int[2];
     private final RenderEffect blur;
 
-    static QQChatShadows bind(QQChatLayout<View> views) {
-        if (!views.row.isHardwareAccelerated()) return null;
-        for (View v = views.row; v.getParent() instanceof ViewGroup;) {
-            v = (View) v.getParent();
-            if (QQChatLayout.ROOT.equals(v.getClass().getName())) break;
-            if (v.getHeight() > views.row.getHeight() && contains(v, views.title)
-                    && contains(v, views.tools) && !contains(v, views.messages)) {
-                return new QQChatShadows((ViewGroup) v);
-            }
-        }
-        return null;
-    }
-
-    private static boolean contains(View parent, View child) {
-        if (child == null) return true;
-        for (View v = child; v.getParent() instanceof View; v = (View) v.getParent()) {
-            if (v.getParent() == parent) return true;
-        }
-        return false;
-    }
-
-    private QQChatShadows(ViewGroup host) {
+    QQChatShadows(ViewGroup host) {
         this.host = host;
         dp = host.getResources().getDisplayMetrics().density;
         pad = (int) Math.ceil(16 * dp);
@@ -58,20 +36,20 @@ final class QQChatShadows extends Drawable {
         host.getOverlay().add(this);
     }
 
-    void add(View bar, QQGlassMotion motion, boolean header) {
-        shapes.add(new Shape(bar, motion.glass, header));
+    void add(View bar, RectF bounds, boolean header) {
+        shapes.add(new Shape(bar, bounds, header));
     }
 
-    void update() {
+    void update(float dockRadius) {
         host.getLocationInWindow(origin);
         boolean changed = getBounds().width() != host.getWidth() || getBounds().height() != host.getHeight();
         if (changed) setBounds(0, 0, host.getWidth(), host.getHeight());
-        for (Shape shape : shapes) changed |= shape.update();
+        for (Shape shape : shapes) changed |= shape.update(dockRadius);
         if (changed) {
             interiors.rewind();
             for (Shape shape : shapes) {
-                if (!shape.bounds.isEmpty()) interiors.addRoundRect(shape.bounds, shape.radius,
-                        shape.radius, Path.Direction.CW);
+                if (shape.bounds.isEmpty()) continue;
+                interiors.addRoundRect(shape.bounds, shape.radius, shape.radius, Path.Direction.CW);
             }
             invalidateSelf();
         }
@@ -108,16 +86,18 @@ final class QQChatShadows extends Drawable {
             node.setRenderEffect(blur);
         }
 
-        boolean update() {
+        boolean update(float dockRadius) {
             next.setEmpty();
             if (!glass.isEmpty() && bar.isShown() && bar.getAlpha() > 0) {
                 bar.getLocationInWindow(pos);
                 next.set(glass);
                 next.offset(pos[0] - origin[0], pos[1] - origin[1]);
             }
-            if (next.equals(bounds)) return false;
+            float nextRadius = header ? glass.height() * .5f : dockRadius;
+            if (next.equals(bounds) && radius == nextRadius) return false;
             bounds.set(next);
-            radius = header ? glass.height() * .5f : QQChatLayout.radius(glass.height(), dp);
+            if (radius != nextRadius) node.discardDisplayList();
+            radius = nextRadius;
             return true;
         }
 

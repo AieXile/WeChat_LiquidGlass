@@ -36,6 +36,11 @@ public class LiquidGlassModule extends XposedModule {
         return sApp;
     }
 
+    static void hookConversationTouch(java.lang.reflect.Method dispatch) {
+        sSelf.hook(dispatch).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .intercept(ConversationSwipe::dispatch);
+    }
+
     static void hookChatPadding(java.lang.reflect.Method getter, int side) {
         sSelf.hook(getter).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain -> {
             Object value = chain.proceed();

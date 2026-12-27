@@ -88,7 +88,7 @@ final class KyantGlassRenderer {
                         }
                     }
                     Surface s = surfaces[slot];
-                    if (s == null || ((kind == BAR || kind == PANEL) && s.radius != r)) {
+                    if (s == null || s.kind != kind || ((kind == BAR || kind == PANEL) && s.radius != r)) {
                         s = surfaces[slot] = new Surface(dp, kind, r);
                     }
                     canvas.clipPath(outline);

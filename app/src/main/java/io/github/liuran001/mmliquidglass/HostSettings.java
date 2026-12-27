@@ -13,6 +13,14 @@ final class HostSettings {
     static final String COLOR = "底栏图标和文字颜色";
     static final String CHAT = "聊天悬浮输入栏";
 
+    static String colorLabel() {
+        return LiquidGlassModule.app() == HostApp.QQ ? "底栏和发送键颜色" : COLOR;
+    }
+
+    static boolean colorEnabled() {
+        return GlassConfig.floatingTabs || (LiquidGlassModule.app() == HostApp.QQ && GlassConfig.floatingChat);
+    }
+
     private HostSettings() {}
 
     static void onResume(Activity activity, HostApp app) {

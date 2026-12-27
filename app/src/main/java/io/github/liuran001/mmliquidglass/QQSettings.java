@@ -63,14 +63,6 @@ final class QQSettings {
         Object tabsRow = newRow.newInstance(newLabel.newInstance(HostSettings.TABS), tabs);
         Object chat = newSwitch.newInstance(GlassConfig.floatingChat, null, true);
         Object chatRow = newRow.newInstance(newLabel.newInstance(HostSettings.CHAT), chat);
-        listen.invoke(chat, (CompoundButton.OnCheckedChangeListener) (button, value) -> {
-            try {
-                checked.invoke(chat, value);
-                HostSettings.change(GlassConfig.FLOATING_CHAT, value);
-            } catch (ReflectiveOperationException | RuntimeException e) {
-                LiquidGlassModule.logErr("QQ chat update failed", e);
-            }
-        });
         Object colorRow = null;
         Method enabled = null;
         try {
@@ -82,19 +74,21 @@ final class QQSettings {
         }
         Object optionalColor = colorRow;
         Method setEnabled = enabled;
-        listen.invoke(tabs, (CompoundButton.OnCheckedChangeListener) (button, value) -> {
-            try {
-                checked.invoke(tabs, value);
-                HostSettings.change(GlassConfig.FLOATING_TABS, value);
-                QQPreview.update(list);
-                if (optionalColor != null) {
-                    setEnabled.invoke(optionalColor, value);
-                    change.invoke(adapter, optionalColor);
+        for (Object option : new Object[]{tabs, chat}) {
+            listen.invoke(option, (CompoundButton.OnCheckedChangeListener) (button, value) -> {
+                try {
+                    checked.invoke(option, value);
+                    HostSettings.change(option == tabs ? GlassConfig.FLOATING_TABS : GlassConfig.FLOATING_CHAT, value);
+                    if (option == tabs) QQPreview.update(list);
+                    if (optionalColor != null) {
+                        setEnabled.invoke(optionalColor, HostSettings.colorEnabled());
+                        change.invoke(adapter, optionalColor);
+                    }
+                } catch (ReflectiveOperationException | RuntimeException e) {
+                    LiquidGlassModule.logErr("QQ setting update failed", e);
                 }
-            } catch (ReflectiveOperationException | RuntimeException e) {
-                LiquidGlassModule.logErr("QQ tab update failed", e);
-            }
-        });
+            });
+        }
 
         Object items = Array.newInstance(item, models.size() + (colorRow == null ? 2 : 3));
         int index = 0;
@@ -121,8 +115,8 @@ final class QQSettings {
         Object colorValue = detail.getConstructor(CharSequence.class, boolean.class, boolean.class)
                 .newInstance(TabTint.label(GlassConfig.tabColor), true, false);
         Method setText = detail.getMethod("h", CharSequence.class);
-        Object colorRow = newRow.newInstance(newLabel.newInstance(HostSettings.COLOR), colorValue);
-        enabled.invoke(colorRow, GlassConfig.floatingTabs);
+        Object colorRow = newRow.newInstance(newLabel.newInstance(HostSettings.colorLabel()), colorValue);
+        enabled.invoke(colorRow, HostSettings.colorEnabled());
         item.getMethod("x", View.OnClickListener.class).invoke(colorRow, (View.OnClickListener) v ->
                 TabColorPicker.open(v, () -> {
                     try {

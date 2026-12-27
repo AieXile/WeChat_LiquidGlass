@@ -4,7 +4,6 @@ import android.graphics.RectF;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
-import android.widget.EditText;
 import android.widget.ImageView;
 import java.util.ArrayList;
 
@@ -13,7 +12,6 @@ import java.util.ArrayList;
 final class QQGlassMotion {
     private final ViewGroup bar;
     private final float dp;
-    private final boolean toolbar;
     private final GlassButtonInteraction fx = new GlassButtonInteraction();
     private final float[] transform = new float[4];
     private final int[] pos = new int[2];
@@ -23,10 +21,9 @@ final class QQGlassMotion {
     private boolean tracking;
     private long lastFrame;
 
-    QQGlassMotion(ViewGroup bar, float dp, boolean toolbar) {
+    QQGlassMotion(ViewGroup bar, float dp) {
         this.bar = bar;
         this.dp = dp;
-        this.toolbar = toolbar;
     }
 
     void touch(MotionEvent event) {
@@ -46,13 +43,8 @@ final class QQGlassMotion {
                 View child = bar.getChildAt(i);
                 if (child.getVisibility() != View.VISIBLE || child.getAlpha() <= 0
                         || child.getWidth() == 0 || child.getHeight() == 0) continue;
-                if (child instanceof EditText) {
-                    if (child.getLeft() <= x && x < child.getRight()) return;
-                    continue;
-                }
                 float cx = child.getX() + child.getWidth() * .5f;
                 if (!base.contains(cx, base.centerY())) continue;
-                if (toolbar && (x < child.getX() || x >= child.getX() + child.getWidth())) continue;
                 targets.add(new Target(child));
             }
             tracking = true;
@@ -83,8 +75,6 @@ final class QQGlassMotion {
         lastFrame = now;
         boolean running = fx.step(dt);
         fx.computeTransform(base, dp, glass, transform, light);
-        // The QQ shortcut strip is almost screen wide. Bound its horizontal
-        // growth and give the selected glyph the full spring response.
         float margin = Math.min(dp, Math.min(bar.getWidth(), bar.getHeight()) * .05f);
         float hw = Math.min(Math.min(glass.width() * .5f, base.width() * .5f + 4 * dp),
                 bar.getWidth() * .5f - margin);
@@ -94,10 +84,6 @@ final class QQGlassMotion {
         glass.set(cx - hw, cy - hh, cx + hw, cy + hh);
         for (Target target : targets) {
             float dx = cx - base.centerX(), dy = cy - base.centerY();
-            if (toolbar) {
-                dx = Math.max(-8 * dp, Math.min(8 * dp, transform[0]));
-                dy = Math.max(-4 * dp, Math.min(4 * dp, transform[1]));
-            }
             target.move(dx, dy, transform[2], transform[3]);
         }
         if (running) bar.postInvalidateOnAnimation();
@@ -127,7 +113,6 @@ final class QQGlassMotion {
         final View view;
         final float x, y, sx, sy;
         final RectF ink = new RectF();
-        final boolean send;
 
         Target(View view) {
             this.view = view;
@@ -135,13 +120,8 @@ final class QQGlassMotion {
             y = view.getTranslationY();
             sx = view.getScaleX();
             sy = view.getScaleY();
-            send = view.getOutlineProvider() instanceof QQSendButton;
             ink.set(0, 0, view.getWidth(), view.getHeight());
-            if (send) {
-                int d = Math.min(view.getWidth(), view.getHeight());
-                int left = (view.getWidth() - d) / 2, top = (view.getHeight() - d) / 2;
-                ink.set(left, top, left + d, top + d);
-            } else if (view instanceof ImageView) {
+            if (view instanceof ImageView) {
                 ImageView image = (ImageView) view;
                 if (image.getDrawable() != null && !image.getDrawable().getBounds().isEmpty()) {
                     ink.set(image.getDrawable().getBounds());
@@ -159,18 +139,9 @@ final class QQGlassMotion {
                 right -= bar.getPaddingRight();
                 bottom -= bar.getPaddingBottom();
             }
-            if (send) {
-                // A round send button shares the end cap. Keep a visible gap
-                // even when the finger moves vertically past the editor.
-                left = Math.max(left, glass.left + dp);
-                right = Math.min(right, glass.right - dp);
-                top = Math.max(top, glass.top + dp);
-                bottom = Math.min(bottom, glass.bottom - dp);
-            }
             if (right <= left || bottom <= top || ink.isEmpty() || sx <= 0 || sy <= 0) return;
             scaleX = Math.min(scaleX, (right - left) / (ink.width() * sx));
             scaleY = Math.min(scaleY, (bottom - top) / (ink.height() * sy));
-            if (send) scaleX = scaleY = Math.min(scaleX, scaleY);
             float px = view.getPivotX(), py = view.getPivotY();
             float ax = view.getLeft() + x + px, ay = view.getTop() + y + py;
             dx = QQChatLayout.limitDrag(dx, ax + (ink.left - px) * sx * scaleX,

@@ -681,6 +681,7 @@ final class LiquidGlassInstaller {
                         trackPaddedScroller(viewGroup2);
                         if (LiquidGlassModule.app() == HostApp.WECHAT) {
                             WeChatListEnd.attach(viewGroup2);
+                            ConversationSwipe.attach(viewGroup2);
                             WeChatCards.attach(viewGroup2);
                         }
                     }

@@ -72,7 +72,7 @@ final class QQChat implements View.OnAttachStateChangeListener, ViewTreeObserver
     private boolean animating, pendingHide;
     private View root;
     private QQChatViewport viewport;
-    private QQSendButton sendButton;
+    private QQDock dock;
     private QQChatShadows shadows;
 
     private void observeButtons() {
@@ -85,6 +85,7 @@ final class QQChat implements View.OnAttachStateChangeListener, ViewTreeObserver
                     Object tag = ((View) chain.getThisObject()).getTag(TOUCH);
                     if (!(tag instanceof QQChat)) return;
                     QQChat chat = (QQChat) tag;
+                    if (chat.dock != null) chat.dock.touch((MotionEvent) chain.getArg(0));
                     for (Surface surface : chat.surfaces) {
                         if (surface.glass instanceof QQChatGlass) {
                             ((QQChatGlass) surface.glass).touch((MotionEvent) chain.getArg(0));
@@ -166,14 +167,15 @@ final class QQChat implements View.OnAttachStateChangeListener, ViewTreeObserver
                 if (root != null) bind();
             }
             if (!surfaces.isEmpty()) {
-                chrome.update(views);
                 if (viewport != null) viewport.update(views);
                 // QQ's own night mode can differ from Android's theme.
                 int ink = ((EditText) views.editor).getCurrentTextColor();
                 boolean dark = Color.alpha(ink) == 0 ? GlassDialog.night(decor.getContext())
                         : Color.luminance(ink) > .5f;
+                chrome.update(views, dark);
                 for (Surface surface : surfaces) surface.update(dark);
-                if (Build.VERSION.SDK_INT >= 31 && shadows != null) shadows.update();
+                dock.update(dark);
+                if (Build.VERSION.SDK_INT >= 31 && shadows != null) shadows.update(dock.radius());
             }
         } catch (RuntimeException | LinkageError e) {
             dispose();
@@ -214,6 +216,28 @@ final class QQChat implements View.OnAttachStateChangeListener, ViewTreeObserver
         return false;
     }
 
+    static ViewGroup controls(QQChatLayout<View> views) {
+        for (View v = views.row; v.getParent() instanceof ViewGroup;) {
+            v = (View) v.getParent();
+            if (QQChatLayout.ROOT.equals(v.getClass().getName())) break;
+            if (v.getHeight() > views.row.getHeight() && contains(v, views.title)
+                    && contains(v, views.tools) && !contains(v, views.messages)
+                    && (views.title != null || views.tools != null
+                    || v.getClass().getName().contains(".thirdLevel."))) {
+                return (ViewGroup) v;
+            }
+        }
+        return null;
+    }
+
+    private static boolean contains(View parent, View child) {
+        if (child == null) return true;
+        for (View v = child; v.getParent() instanceof View; v = (View) v.getParent()) {
+            if (v.getParent() == parent) return true;
+        }
+        return false;
+    }
+
     private void bind() {
         View row = views.row, editor = views.editor, title = views.title, tools = views.tools;
         View list = views.messages, wallpaper = views.wallpaper, send = views.send;
@@ -223,21 +247,37 @@ final class QQChat implements View.OnAttachStateChangeListener, ViewTreeObserver
             if (views.editor != null && views.row.getWidth() > 0) HostDiagnostics.record(root, DiagnosticEvent.QQ_CHAT_LAYOUT);
             return;
         }
+        if (views.fullscreen) {
+            if (!surfaces.isEmpty()) restore();
+            return;
+        }
         if (!(views.back instanceof TextView)) views.title = null;
         if (!surfaces.isEmpty() && row == views.row && editor == views.editor && title == views.title
                 && tools == views.tools && list == views.messages && wallpaper == views.wallpaper
                 && send == views.send) return;
         restore();
-        if (Build.VERSION.SDK_INT >= 31) shadows = QQChatShadows.bind(views);
+        ViewGroup controls = controls(views);
+        if (controls == null || (views.tools != null && !(views.tools instanceof ViewGroup))) return;
+        if (Build.VERSION.SDK_INT >= 31 && controls.isHardwareAccelerated()) shadows = new QQChatShadows(controls);
         if (views.title != null) {
             chrome.rememberTitle(views.title);
-            add(views.title);
+            surfaces.add(new Surface(views.title, new QQChatGlass(views, shadows)));
         }
-        add(views.row);
-        // The long lens behind the input row replaces only the editor's opaque fill.
-        surfaces.add(new Surface(views.editor, new ColorDrawable(Color.TRANSPARENT)));
-        if (views.tools != null) add(views.tools);
-        sendButton = new QQSendButton(views.send, views.row);
+        // Render once below both sibling branches, in the shared controls
+        // container. The input, panel and their hit targets stay with QQ.
+        dock = new QQDock(controls, views, shadows);
+        surfaces.add(new Surface(controls, dock));
+        clearBackground(views.editor);
+        clearBackground(views.row);
+        if (views.tools != null) clearBackground(views.tools);
+        if (views.row.getParent() instanceof View && views.row.getParent().getParent() instanceof View) {
+            View parent = (View) views.row.getParent();
+            View container = (View) parent.getParent();
+            if (QQChatLayout.INPUT_WRAP.equals(container.getClass().getName())) {
+                clearBackground(parent);
+                clearBackground(container);
+            }
+        }
         viewport = QQChatViewport.bind((ViewGroup) views.messages);
         observeButtons();
         HostDiagnostics.record(views.row, views.title == null ? DiagnosticEvent.CHAT_BOUND : DiagnosticEvent.QQ_CHAT_BOUND);
@@ -245,8 +285,8 @@ final class QQChat implements View.OnAttachStateChangeListener, ViewTreeObserver
                 + (views.tools != null) + " wallpaper=" + (views.wallpaper != null));
     }
 
-    private void add(View v) {
-        surfaces.add(new Surface(v, new QQChatGlass(v, views, shadows)));
+    private void clearBackground(View view) {
+        surfaces.add(new Surface(view, new ColorDrawable(Color.TRANSPARENT)));
     }
 
     private void restore() {
@@ -262,8 +302,8 @@ final class QQChat implements View.OnAttachStateChangeListener, ViewTreeObserver
         chrome.restore();
         for (Surface surface : surfaces) surface.restore();
         surfaces.clear();
-        if (sendButton != null) sendButton.restore();
-        sendButton = null;
+        if (dock != null) dock.restore();
+        dock = null;
     }
 
     private static final class Surface {
