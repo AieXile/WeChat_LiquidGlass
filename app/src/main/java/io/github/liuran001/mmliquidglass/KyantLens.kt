@@ -23,11 +23,17 @@ import kotlin.math.abs
 internal class KyantLens(dp: Float, private val kind: Int, radius: Float) {
     private val density = Density(dp)
     private val drawScope = CanvasDrawScope()
-    private val scope = KyantScope(when (kind) {
+    private val scope = KyantScope(shape(radius))
+
+    private fun shape(radius: Float) = when (kind) {
         KyantGlassRenderer.PANEL -> RoundedCornerShape(radius, radius, 0f, 0f)
         KyantGlassRenderer.BAR -> if (radius > 0f) RoundedCornerShape(radius) else Capsule()
         else -> Capsule()
-    })
+    }
+
+    fun updateRadius(radius: Float) {
+        scope.updateShape(shape(radius))
+    }
 
     companion object {
         @JvmStatic fun shadowPaint(dp: Float): android.graphics.Paint {

@@ -1,5 +1,6 @@
 package io.github.liuran001.mmliquidglass;
 
+import android.animation.ValueAnimator;
 import android.graphics.Canvas;
 import android.graphics.ColorFilter;
 import android.graphics.LinearGradient;
@@ -23,13 +24,16 @@ final class QQDock extends Drawable {
     private final ViewGroup host, tools, messages;
     private final View row, editor, wallpaper;
     private final QQSendButton send;
+    private final QQReply reply;
+    private final QQInputSpacing spacing;
     private final QQChatLayout<View> views;
     private final InlineTool effect = new InlineTool(), expand = new InlineTool();
     private final float dp;
     private final int pad;
     private final KyantGlassRenderer renderer;
     private final Spring focus = new Spring(.9f, 320f, .002f, 0);
-    private final RectF body = new RectF(), next = new RectF(), field = new RectF();
+    private final QQChatLayout.DockMotion motion = new QQChatLayout.DockMotion();
+    private final RectF body = new RectF(), next = new RectF();
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final int[] origin = new int[2], pos = new int[2], anchor = new int[2];
     private final GlassButtonInteraction touch = new GlassButtonInteraction();
@@ -37,11 +41,11 @@ final class QQDock extends Drawable {
     private View pressed, first;
     private float baseX, baseY, appliedX, appliedY;
     private int width, height, rowHeight, scroll, lastX, lastY, left, top;
-    private int startPadding, endPadding, inset, bottomPadding, toolHeight, lift;
+    private int startPadding, endPadding, inset, accent;
     private float radius;
     private boolean dark, failed, reported, joined;
     private RenderNode raw;
-    private Shader sheen;
+    private Shader sheen, divider;
     private long lastFrame;
 
     QQDock(ViewGroup host, QQChatLayout<View> views, QQChatShadows shadows) {
@@ -56,11 +60,11 @@ final class QQDock extends Drawable {
         pad = Math.round(20 * dp);
         renderer = new KyantGlassRenderer(dp, false);
         send = new QQSendButton(views.send, row, dp);
+        reply = new QQReply((android.widget.EditText) editor);
+        spacing = new QQInputSpacing(editor, views.send, dp);
         if (tools != null) {
             startPadding = tools.getPaddingStart();
             endPadding = tools.getPaddingEnd();
-            bottomPadding = tools.getPaddingBottom();
-            toolHeight = tools.getLayoutParams().height;
         }
         if (Build.VERSION.SDK_INT >= 31 && shadows != null) shadows.add(host, body, false);
     }
@@ -73,42 +77,45 @@ final class QQDock extends Drawable {
         row.getLocationInWindow(anchor);
         int w = row.getWidth(), h = row.getHeight();
         int total = h;
-        int corner = 0, gap = 0;
         if (tools != null && tools.isShown() && tools.getAlpha() > 0) {
             tools.getLocationInWindow(pos);
-            if (tools.getPaddingBottom() != bottomPadding + lift) bottomPadding = tools.getPaddingBottom();
-            int currentHeight = tools.getLayoutParams().height;
-            if (currentHeight != toolHeight + lift) toolHeight = currentHeight;
-            int nav = 0;
-            gap = host.getRootView().getHeight() - pos[1] - tools.getHeight() + bottomPadding;
-            if (Build.VERSION.SDK_INT >= 31) {
-                WindowInsets insets = host.getRootWindowInsets();
-                if (insets != null && !insets.isVisible(WindowInsets.Type.ime())) {
-                    RoundedCorner l = insets.getRoundedCorner(RoundedCorner.POSITION_BOTTOM_LEFT);
-                    RoundedCorner r = insets.getRoundedCorner(RoundedCorner.POSITION_BOTTOM_RIGHT);
-                    corner = Math.max(l == null ? 0 : l.getRadius(), r == null ? 0 : r.getRadius());
-                    nav = insets.getInsets(WindowInsets.Type.navigationBars()).bottom;
-                }
-            }
             total = QQChatLayout.dockHeight(h, pos[1] - anchor[1], tools.getHeight(),
                     tools.getPaddingBottom(), dp);
-            int extra = total > h && toolHeight > 0 ? QQChatLayout.extraBottom(dp, corner, gap, nav) : 0;
-            // This frame still uses the measured height and original positions.
-            gap += tools.getPaddingBottom() - bottomPadding;
-            spaceTools(extra);
-        } else if (tools != null && lift > 0) spaceTools(0);
+            spaceTools();
+        }
         joined = total > h;
         left = anchor[0] - origin[0];
         top = anchor[1] - origin[1];
-        float side = Math.min(QQChatLayout.SIDE_DP * dp, w * .08f);
-        float bottom = joined ? 0 : -dp;
-        next.set(left + side, top + dp, left + w - side, top + total + bottom);
+        View root = host.getRootView();
+        int gap = root.getHeight() - anchor[1] - total;
+        int corner = joined && anchor[0] == 0 && w == root.getWidth() ? screenCorner() : 0;
+        float targetSide = Math.min(QQChatLayout.dockSide(dp, corner, gap), w * .08f);
+        float glassHeight = total - (joined ? dp : 2 * dp);
+        float targetRadius = Math.min(w * .5f - targetSide,
+                QQChatLayout.dockRadius(glassHeight, dp, corner, gap));
+        boolean animate = ValueAnimator.areAnimatorsEnabled();
+        boolean moving = motion.update(now, targetSide, targetRadius, animate && width == w && height > 0);
+        if (moving) host.postInvalidateOnAnimation();
+        next.set(left + motion.side, top + dp, left + w - motion.side, top + dp + glassHeight);
         boolean resized = width != w || height != total || rowHeight != h || dark != night;
-        float nextRadius = QQChatLayout.dockRadius(next.height(), dp, joined ? corner : 0, gap);
-        boolean changed = resized || !body.equals(next) || radius != nextRadius;
+        float nextRadius = Math.min(motion.radius, Math.min(next.width(), next.height()) * .5f);
+        int nextAccent = TabTint.focusTint(GlassConfig.tabColor, night);
+        boolean changed = resized || !body.equals(next) || radius != nextRadius || accent != nextAccent;
+        if (width != w || dark != night || accent != nextAccent) {
+            int ink = TabTint.blend(nextAccent, night ? 0xffffffff : 0xff273549, .25f);
+            int clear = ink & 0xffffff;
+            divider = new LinearGradient(0, 0, Math.max(1, w), 0, new int[]{clear, ink, ink, clear},
+                    new float[]{.08f, .19f, .81f, .92f}, Shader.TileMode.CLAMP);
+        }
+        accent = nextAccent;
+        reply.update(accent);
         radius = nextRadius;
         body.set(next);
-        send.update(night, dt, views.effect != null && views.effect.isShown(), radius);
+        float column = QQChatLayout.columnInset(motion.side, h, dp, radius);
+        boolean hasEffect = views.effect != null && views.effect.isShown();
+        send.update(night, dt, hasEffect, column);
+        float targetColumn = QQChatLayout.columnInset(targetSide, h, dp, targetRadius);
+        spacing.update(column, targetColumn, moving, views.send.getBackground() == send, reply.active() && !hasEffect);
         positionInlineTools();
         if (resized) {
             width = w;
@@ -119,7 +126,9 @@ final class QQDock extends Drawable {
                     night ? 0x303b4354 : 0x57ffffff, night ? 0x50131a26 : 0x2cd0daea,
                     Shader.TileMode.CLAMP);
         }
-        focus.animateTo(editor.hasFocus() ? 1 : 0);
+        float focused = editor.hasFocus() ? 1 : 0;
+        if (animate) focus.animateTo(focused);
+        else focus.snapTo(focused);
         changed |= focus.isRunning();
         if (focus.update(dt)) host.postInvalidateOnAnimation();
         changed |= animateTool(dt);
@@ -145,6 +154,15 @@ final class QQDock extends Drawable {
             }
         }
         if (changed) invalidateSelf();
+    }
+
+    private int screenCorner() {
+        if (Build.VERSION.SDK_INT < 31) return 0;
+        WindowInsets insets = host.getRootWindowInsets();
+        if (insets == null || insets.isVisible(WindowInsets.Type.ime())) return 0;
+        RoundedCorner left = insets.getRoundedCorner(RoundedCorner.POSITION_BOTTOM_LEFT);
+        RoundedCorner right = insets.getRoundedCorner(RoundedCorner.POSITION_BOTTOM_RIGHT);
+        return Math.max(left == null ? 0 : left.getRadius(), right == null ? 0 : right.getRadius());
     }
 
     private void positionInlineTools() {
@@ -194,9 +212,8 @@ final class QQDock extends Drawable {
         }
     }
 
-    // Keep QQ's own inset separate from our small corner adjustment so
-    // repeated layout and keyboard transitions never accumulate padding.
-    private void spaceTools(int extra) {
+    // QQ owns all vertical spacing, including transitions to the IME.
+    private void spaceTools() {
         int count = 0;
         for (int i = 0; i < tools.getChildCount(); i++) {
             if (tools.getChildAt(i).getVisibility() == View.VISIBLE) count++;
@@ -207,18 +224,10 @@ final class QQDock extends Drawable {
             endPadding = tools.getPaddingEnd();
             inset = 0;
         }
-        ViewGroup.LayoutParams lp = tools.getLayoutParams();
-        // Increase the measured strip by exactly the new padding. QQ then
-        // anchors the input, group shortcuts and list above it as one unit.
-        if (lp.height != toolHeight + extra) {
-            lp.height = toolHeight + extra;
-            tools.requestLayout();
-        }
-        if (desired == inset && tools.getPaddingBottom() == bottomPadding + extra && lift == extra) return;
+        if (desired == inset) return;
         inset = desired;
-        lift = extra;
         tools.setPaddingRelative(startPadding + inset, tools.getPaddingTop(),
-                endPadding + inset, bottomPadding + lift);
+                endPadding + inset, tools.getPaddingBottom());
     }
 
     float radius() { return radius; }
@@ -321,24 +330,14 @@ final class QQDock extends Drawable {
             paint.setShader(sheen);
             c.drawRoundRect(next, radius, radius, paint);
             paint.setShader(null);
-            float inset = QQChatLayout.RIM_DP * dp;
-            field.set(next.left + inset, next.top + inset, next.right - inset, rowHeight - dp - inset);
-            if (!field.isEmpty()) {
-                float spread = QQChatLayout.fieldSpread(radius, field.height(), dp);
-                field.inset(spread, 0);
-                float ry = Math.max(0, Math.min(radius - inset, field.height() * .5f));
-                float rx = ry + spread;
-                paint.setColor(dark ? 0x8a0c1017 : 0x82ffffff);
-                c.drawRoundRect(field, rx, ry, paint);
-                paint.setStyle(Paint.Style.STROKE);
-                paint.setStrokeWidth(Math.max(1, dp * .65f));
-                paint.setColor(dark ? 0x30ffffff : 0x12234676);
-                c.drawRoundRect(field, rx, ry, paint);
-                if (focus.value() > .001f) {
-                    paint.setColor(dark ? 0xff72caff : 0xff2888ea);
-                    paint.setAlpha(Math.round(112 * focus.value()));
-                    c.drawRoundRect(field, rx, ry, paint);
-                }
+            // One continuous glass surface. The seam fades before the curved
+            // ends and disappears entirely when QQ detaches the shortcuts.
+            if (joined) {
+                paint.setShader(divider);
+                paint.setAlpha(Math.round((dark ? 30 : 22) + 18 * focus.value()));
+                paint.setStrokeWidth(Math.max(1, .5f * dp));
+                c.drawLine(0, rowHeight, width, rowHeight, paint);
+                paint.setShader(null);
             }
             if (pressed != null && joined) {
                 tools.getLocationInWindow(pos);
@@ -364,16 +363,11 @@ final class QQDock extends Drawable {
         effect.restore();
         expand.restore();
         send.restore();
-        if (tools != null && (inset > 0 || lift > 0)) {
-            ViewGroup.LayoutParams lp = tools.getLayoutParams();
-            if (lift > 0 && lp.height == toolHeight + lift) {
-                lp.height = toolHeight;
-                tools.requestLayout();
-            }
-            boolean sides = tools.getPaddingStart() == startPadding + inset && tools.getPaddingEnd() == endPadding + inset;
-            int b = tools.getPaddingBottom();
-            tools.setPaddingRelative(sides ? startPadding : tools.getPaddingStart(), tools.getPaddingTop(),
-                    sides ? endPadding : tools.getPaddingEnd(), b == bottomPadding + lift ? bottomPadding : b);
+        reply.restore();
+        spacing.restore();
+        if (tools != null && inset > 0 && tools.getPaddingStart() == startPadding + inset
+                && tools.getPaddingEnd() == endPadding + inset) {
+            tools.setPaddingRelative(startPadding, tools.getPaddingTop(), endPadding, tools.getPaddingBottom());
         }
         if (Build.VERSION.SDK_INT >= 31 && raw != null) raw.discardDisplayList();
     }

@@ -101,9 +101,13 @@ final class QQChat implements View.OnAttachStateChangeListener, ViewTreeObserver
         }
     }
 
+    static int id(View view, String name) {
+        return view.getResources().getIdentifier(name, "id", HostApp.QQ.pkg);
+    }
+
     private QQChat(View decor) {
         this.decor = decor;
-        inputId = decor.getResources().getIdentifier("input", "id", HostApp.QQ.pkg);
+        inputId = id(decor, "input");
         decor.setTag(WATCHER, this);
         decor.addOnAttachStateChangeListener(this);
         decor.getViewTreeObserver().addOnGlobalLayoutListener(this);

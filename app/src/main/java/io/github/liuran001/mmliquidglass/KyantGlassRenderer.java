@@ -88,11 +88,11 @@ final class KyantGlassRenderer {
                         }
                     }
                     Surface s = surfaces[slot];
-                    if (s == null || s.kind != kind || ((kind == BAR || kind == PANEL) && s.radius != r)) {
+                    if (s == null || s.kind != kind) {
                         s = surfaces[slot] = new Surface(dp, kind, r);
                     }
                     canvas.clipPath(outline);
-                    s.draw(canvas, raw, pad, rect, luminance);
+                    s.draw(canvas, raw, pad, rect, r, luminance);
                     surface = s;
                 } catch (RuntimeException | LinkageError e) {
                     failed = true;
@@ -151,7 +151,7 @@ final class KyantGlassRenderer {
     private static final class Surface {
         final RenderNode layer = new RenderNode("Kyant Backdrop");
         final KyantLens lens;
-        final float radius;
+        float radius;
         final int kind;
         Shader highlight;
         float lastLum = -1f;
@@ -161,9 +161,15 @@ final class KyantGlassRenderer {
             lens = new KyantLens(dp, kind, radius);
         }
 
-        void draw(Canvas canvas, RenderNode source, int pad, RectF rect, float lum) {
+        void draw(Canvas canvas, RenderNode source, int pad, RectF rect, float r, float lum) {
             int w = (int) Math.ceil(rect.width()), h = (int) Math.ceil(rect.height());
-            if (layer.getWidth() != w || layer.getHeight() != h ||
+            // Animated corners share one RenderNode and shader scope.
+            boolean reshaped = (kind == BAR || kind == PANEL) && radius != r;
+            if (reshaped) {
+                radius = r;
+                lens.updateRadius(r);
+            }
+            if (reshaped || layer.getWidth() != w || layer.getHeight() != h ||
                     (kind == PANEL && Math.abs(lastLum - lum) > .02f)) {
                 layer.setPosition(0, 0, w, h);
                 highlight = lens.configure(canvas, layer, w, h, lum);

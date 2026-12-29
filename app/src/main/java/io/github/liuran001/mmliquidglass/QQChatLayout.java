@@ -19,7 +19,6 @@ final class QQChatLayout<V> {
     static final String GROUP_SHORTCUTS = "com.tencent.mobileqq.troop.shortcut.ui.DisableParentInterceptFrameLayout";
     static final String PLUS = "com.tencent.qqnt.pluspanel.ui.PlusPanelContainerGroup";
     static final float SIDE_DP = 12f;
-    static final float RIM_DP = 6f;
 
     // In both supported builds SplashAIOFragment's entrance factory returns
     // e/i and the exit factory returns m/k. Only exits reuse the last frame.
@@ -35,40 +34,65 @@ final class QQChatLayout<V> {
                 || (original > 0 && Math.abs(measured - original) <= tolerance);
     }
 
-    // Work in window pixels. Existing space includes QQ's own padding and
-    // any navigation area already removed from the chat window.
-    static int extraBottom(float dp, float corner, int gap, int nav) {
-        if (gap < 0 || gap > 24 * dp || (corner <= 0 && nav <= 0)) return 0;
-        // Leave the stock 8dp on small corners. Some gesture bars report a
-        // smaller inset than the space needed for the pill and its clearance.
-        float target = 8 * dp + Math.min(10 * dp, Math.max(0, (corner - 36 * dp) * .5f));
-        if (nav > 0) target = Math.max(target, Math.max(nav, 18 * dp));
-        return Math.max(0, Math.round(target) - gap);
+    // The stock tool strip already determines the bottom edge. Only match a
+    // nearby screen corner, never a gap left by a keyboard or expanded panel.
+    static float dockSide(float dp, float corner, float gap) {
+        if (gap >= 0 && gap <= 16 * dp && corner - gap >= 26 * dp) {
+            return Math.max(8 * dp, gap);
+        }
+        return SIDE_DP * dp;
     }
 
-    // Use the same radius at all four corners, including above the keyboard.
     static float dockRadius(float height, float dp, float corner, float gap) {
         float radius = 26 * dp;
-        if (gap >= 0 && gap <= 28 * dp && corner > gap) {
-            float fitted = corner - (SIDE_DP * dp + gap) * .5f;
-            radius = Math.min(34 * dp, Math.max(22 * dp, fitted));
+        if (gap >= 0 && gap <= 16 * dp && corner > gap) {
+            // Equal insets give the glass and screen exactly the same center.
+            float inset = (dockSide(dp, corner, gap) + gap) * .5f;
+            radius = Math.max(22 * dp, corner - inset);
         }
         return Math.min(height * .5f, radius);
     }
 
-    // A single-line field is too short for two full concentric arcs. Split the
-    // missing radius between side spacing and the ellipse's horizontal radius
-    // so the top tangent stays aligned with the outer corner.
-    static float fieldSpread(float radius, float fieldHeight, float dp) {
-        float deficit = radius - RIM_DP * dp - fieldHeight * .5f;
-        return .5f * Math.max(0, Math.min(deficit, radius - 26 * dp));
+    // Both edges use the same clock. If the IME reverses before settling,
+    // start from the last displayed shape, including its fractional pixels.
+    static final class DockMotion {
+        private static final long DURATION_NS = 240_000_000L;
+        private long start;
+        private float fromSide, fromRadius, targetSide, targetRadius;
+        float side, radius;
+
+        boolean update(long now, float edge, float arc, boolean animate) {
+            if (!animate) {
+                side = targetSide = edge;
+                radius = targetRadius = arc;
+                return false;
+            }
+            if (edge != targetSide || arc != targetRadius) {
+                fromSide = side;
+                fromRadius = radius;
+                targetSide = edge;
+                targetRadius = arc;
+                start = now;
+            }
+            if (side == edge && radius == arc) return false;
+            if (now - start >= DURATION_NS) {
+                side = edge;
+                radius = arc;
+                return false;
+            }
+            float t = (now - start) / (float) DURATION_NS;
+            float mix = t * t * (3 - 2 * t);
+            side = fromSide + (edge - fromSide) * mix;
+            radius = fromRadius + (arc - fromRadius) * mix;
+            return true;
+        }
     }
 
-    static float sendCenter(int width, int height, float dp, float radius, boolean rtl) {
-        // Keep the same column for the arrow and expand icon as lines wrap.
-        float inset = SIDE_DP * dp + Math.min(26 * dp, height * .5f)
-                + fieldSpread(radius, 40 * dp, dp);
-        return rtl ? inset : width - inset;
+    // Mirror the caret and arrow about the row center. Keep both clear of
+    // the upper corners when the dock follows a large screen radius.
+    static float columnInset(float side, float height, float dp, float radius) {
+        return side + Math.min(26 * dp, height * .5f)
+                + Math.max(0, radius - 26 * dp) * (2f / 3f);
     }
 
     static float sendHitWidth(int width, float dp) {

@@ -24,6 +24,11 @@ final class TabTint {
         return night && color != ORIGINAL ? nightInk(color) : color;
     }
 
+    static int focusTint(int color, boolean night) {
+        if (color == ORIGINAL) return night ? 0xff72caff : 0xff2888ea;
+        return sendTint(color, night);
+    }
+
     static int blend(int from, int to, float amount) {
         int rgb = BLACK;
         for (int shift = 0; shift <= 16; shift += 8) {

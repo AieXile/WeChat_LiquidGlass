@@ -215,36 +215,57 @@ public final class CompatibilityTest {
     }
 
     private static void checkQQDock() {
-        float sendX = QQChatLayout.sendCenter(1080, 145, 2.7f, 26 * 2.7f, false);
-        float wideSendX = QQChatLayout.sendCenter(1080, 145, 2.7f, 34 * 2.7f, false);
-        assert Math.abs(sendX - wideSendX - 4 * 2.7f) < .01f;
+        float side = QQChatLayout.SIDE_DP * 2.7f;
+        float sendX = 1080 - QQChatLayout.columnInset(side, 145, 2.7f, 26 * 2.7f);
+        float wideSendX = 1080 - QQChatLayout.columnInset(side, 145, 2.7f, 34 * 2.7f);
+        assert wideSendX < sendX;
         float hit = QQChatLayout.sendHitWidth(194, 2.7f);
         float effect = QQChatLayout.effectCenter(sendX, hit, 81, 2.7f, false);
         assert effect - 40.5f > 811 && effect + 40.5f < sendX - hit / 2;
         assert QQChatLayout.effectCenter(wideSendX, hit, 81, 2.7f, false) - 40.5f > 811;
         assert Math.abs(QQChatLayout.effectCenter(1080 - sendX, hit, 81, 2.7f, true) + effect - 1080) < .01f;
         assert QQChatLayout.sendHitWidth(100, 2.7f) == 100;
-        assert QQChatLayout.extraBottom(2.7f, 97, 22, 0) == 0;
-        assert QQChatLayout.extraBottom(2.7f, 156, 22, 0) == 27;
-        assert QQChatLayout.extraBottom(2.7f, 156, 859, 0) == 0;
-        assert QQChatLayout.extraBottom(2.7f, 156, 130, 130) == 0;
-        assert QQChatLayout.extraBottom(2.7f, 0, 0, 0) == 0;
-        assert QQChatLayout.extraBottom(2.7f, 0, 22, 54) == 32;
-        int lift = QQChatLayout.extraBottom(2.7f, 157, 22, 54);
-        assert lift == 32 && QQChatLayout.extraBottom(2.7f, 157, 22 + lift, 54) == 0;
-        assert QQChatLayout.dockHeight(145, 145, 118 + lift, 22 + lift, 2.7f) == 241;
+        // Use QQ's measured strip, including its own padding, even with a reply.
+        assert QQChatLayout.dockHeight(227, 227, 153, 29, 3.5f) == 351;
+        assert QQChatLayout.dockHeight(227, 227, 124, 0, 3.5f) == 351;
         assert QQChatLayout.dockRadius(238, 2.7f, 97, -1) == 26 * 2.7f;
-        assert Math.abs(QQChatLayout.dockRadius(238, 2.7f, 97, 22) - 69.8f) < .01f;
-        assert QQChatLayout.dockRadius(238, 2.7f, 157, 54) == 34 * 2.7f;
+        assert QQChatLayout.dockRadius(238, 2.7f, 97, 22) == 75;
+        assert QQChatLayout.dockRadius(238, 2.7f, 157, 54) == 26 * 2.7f;
         assert QQChatLayout.dockRadius(238, 2.7f, 0, 0) == 26 * 2.7f;
         assert QQChatLayout.dockRadius(238, 2.7f, 157, 859) == 26 * 2.7f;
         assert QQChatLayout.dockRadius(100, 1, 42, 12) == 30;
-        assert QQChatLayout.dockRadius(100, 1, 54, 12) == 34;
+        assert QQChatLayout.dockRadius(100, 1, 54, 12) == 42;
+
+        // PLZ110, QQ 16410. The root ends 1 px below the 133 px tool strip.
+        // The short single-line dock is half a pixel shy of the full radius.
+        float density = 3.04f;
+        for (int row : new int[]{163, 226}) {
+            int height = QQChatLayout.dockHeight(row, row, 133, 24, density);
+            int gap = 2640 - (2506 - row) - height;
+            float edge = QQChatLayout.dockSide(density, 160, gap);
+            float radius = QQChatLayout.dockRadius(height - density, density, 160, gap);
+            assert edge == 25 && gap == 25;
+            assert Math.abs(radius - (row == 163 ? 134.48f : 135)) < .01f;
+            assert Math.abs(1216 - edge - radius - 1056) < 1 && Math.abs(2640 - gap - radius - 2480) < 1;
+            float column = QQChatLayout.columnInset(edge, row, density, radius);
+            assert Math.round(column) == 141;
+            // QQ bottom-aligns the 34dp arrow. Even the shorter row
+            // should leave room inside the top-right corner.
+            float arrowY = row - 25 * density;
+            assert radius - Math.hypot(column - edge - radius,
+                    Math.max(0, radius + density - arrowY)) > 17 * density;
+            // The 44dp hit target should fall to the right of the reply's
+            // measured 859px width, leaving its close affordance accessible.
+            assert 1216 - column - QQChatLayout.sendHitWidth(219, density) * .5f > column + 859;
+        }
+        assert QQChatLayout.dockSide(density, 0, 25) == 12 * density;
+        assert QQChatLayout.dockSide(density, 160, 1064) == 12 * density;
+        checkDockMotion();
         for (int h : new int[]{308, 369, 430}) {
             float expand = QQChatLayout.expandCenterY(h, 62, 2.7f);
             assert expand - 31 > 19 && expand + 31 < h - 129;
-            assert QQChatLayout.sendCenter(1080, h, 2.7f, 26 * 2.7f, false) == sendX;
-            assert QQChatLayout.sendCenter(1080, h, 2.7f, 34 * 2.7f, false) == wideSendX;
+            assert 1080 - QQChatLayout.columnInset(side, h, 2.7f, 26 * 2.7f) == sendX;
+            assert 1080 - QQChatLayout.columnInset(side, h, 2.7f, 34 * 2.7f) == wideSendX;
         }
         // QQ 17090, Meizu 21. 22px of the 118px tool row belong to navigation.
         assert QQChatLayout.dockHeight(145, 145, 118, 22, 2.7f) == 241;
@@ -252,26 +273,10 @@ public final class CompatibilityTest {
         assert QQChatLayout.dockHeight(145, 145, 0, 0, 2.7f) == 145;
         assert QQChatLayout.dockHeight(145, 145, 118, 118, 2.7f) == 145;
         for (float dp : new float[]{1, 1.5f, 2, 2.7f, 2.75f, 3, 4}) {
-            // Large screen corners with a visible gesture bar, single and multi-line.
-            assert QQChatLayout.dockRadius(88 * dp, dp, 58 * dp, 20 * dp) == 34 * dp;
-            assert QQChatLayout.dockRadius(155 * dp, dp, 58 * dp, 20 * dp) == 34 * dp;
-            assert QQChatLayout.fieldSpread(26 * dp, 40 * dp, dp) == 0;
-            assert QQChatLayout.fieldSpread(34 * dp, 60 * dp, dp) == 0;
-            for (int arc = 26; arc <= 34; arc++) {
-                float radius = arc * dp;
-                float spread = QQChatLayout.fieldSpread(radius, 40 * dp, dp);
-                float x = QQChatLayout.RIM_DP * dp + spread;
-                float ry = 20 * dp, rx = ry + spread;
-                assert Math.abs(x + rx - radius) < .01f;
-                // Sample the actual ellipse against the outer circle. The
-                // 34dp corner used to leave only 2.7dp at the diagonal.
-                for (int angle = 0; angle <= 90; angle++) {
-                    double a = Math.toRadians(angle);
-                    double dx = rx * Math.sin(a);
-                    double dy = radius - QQChatLayout.RIM_DP * dp - ry + ry * Math.cos(a);
-                    assert radius - Math.hypot(dx, dy) >= 5.8f * dp;
-                }
-            }
+            // A short dock is bounded by half its height. A taller one can
+            // follow the full physical arc even when it exceeds 34dp.
+            assert QQChatLayout.dockRadius(88 * dp, dp, 58 * dp, 8 * dp) == 44 * dp;
+            assert Math.abs(QQChatLayout.dockRadius(155 * dp, dp, 58 * dp, 8 * dp) - 50 * dp) < .01f;
             for (int widthDp : new int[]{280, 320, 360, 400, 600}) {
                 int width = Math.round(widthDp * dp);
                 for (int count : new int[]{0, 1, 3, 6, 8}) {
@@ -282,9 +287,8 @@ public final class CompatibilityTest {
                 }
                 for (int h : new int[]{48, 54, 77, 155}) {
                     int row = Math.round(dp * h);
-                    float x = QQChatLayout.sendCenter(width, row, dp, 34 * dp, false);
-                    assert Math.abs(QQChatLayout.sendCenter(width, row, dp, 34 * dp, true) + x - width) < .01f;
-                    assert x + (17 + 6 + QQChatLayout.SIDE_DP) * dp <= width;
+                    float column = QQChatLayout.columnInset(QQChatLayout.SIDE_DP * dp, row, dp, 34 * dp);
+                    assert column >= (17 + 6 + QQChatLayout.SIDE_DP) * dp && 2 * column < width;
                     for (float corner : new float[]{0, 18, 36, 50, 64}) {
                         assert QQChatLayout.dockRadius(row, dp, 0, 0) <= row * .5f;
                         assert QQChatLayout.dockRadius(row, dp, corner * dp, 8 * dp) <= row * .5f;
@@ -297,6 +301,31 @@ public final class CompatibilityTest {
                 }
             }
         }
+    }
+
+    private static void checkDockMotion() {
+        QQChatLayout.DockMotion motion = new QQChatLayout.DockMotion();
+        assert !motion.update(0, 25, 135, false);
+        assert motion.update(1_000_000_000L, 37, 79, true);
+        assert motion.side == 25 && motion.radius == 135;
+        for (int ms = 8; ms <= 120; ms += 8) {
+            float side = motion.side, radius = motion.radius;
+            assert motion.update(1_000_000_000L + ms * 1_000_000L, 37, 79, true);
+            assert motion.side > side && motion.radius < radius;
+            assert Math.abs((motion.side - 25) / 12 - (135 - motion.radius) / 56) < .0001f;
+        }
+        assert motion.side == 31 && motion.radius == 107;
+        // Closing the keyboard halfway through must not restart at an endpoint.
+        assert motion.update(1_125_000_000L, 25, 135, true);
+        assert motion.side == 31 && motion.radius == 107;
+        assert motion.update(1_245_000_000L, 25, 135, true);
+        assert motion.side == 28 && motion.radius == 121;
+        assert !motion.update(1_365_000_000L, 25, 135, true);
+        assert motion.side == 25 && motion.radius == 135;
+        assert !motion.update(2_000_000_000L, 25, 135, true);
+        assert motion.update(2_010_000_000L, 37, 79, true);
+        assert !motion.update(2_020_000_000L, 37, 79, false);
+        assert motion.side == 37 && motion.radius == 79;
     }
 
     public static void main(String[] args) throws Exception {
@@ -413,6 +442,12 @@ public final class CompatibilityTest {
         assert TabTint.sendTint(TabTint.ORIGINAL, true) == TabTint.ORIGINAL;
         assert TabTint.sendTint(0xff7653cf, false) == 0xff7653cf;
         assert TabTint.sendTint(0xff7653cf, true) == TabTint.nightInk(0xff7653cf);
+        assert TabTint.focusTint(TabTint.ORIGINAL, false) == 0xff2888ea;
+        assert TabTint.focusTint(TabTint.ORIGINAL, true) == 0xff72caff;
+        for (int color : new int[] {0xff7653cf, 0xffffeeaa, TabTint.BLACK}) {
+            assert TabTint.focusTint(color, false) == color;
+            assert TabTint.focusTint(color, true) == TabTint.sendTint(color, true);
+        }
         assert TabTint.blend(0xff66758c, 0xff121212, 0) == 0xff66758c;
         assert TabTint.blend(0xff66758c, 0xff121212, 1) == 0xff121212;
         assert TabTint.blend(TabTint.BLACK, 0xffffffff, .5f) == 0xff808080;

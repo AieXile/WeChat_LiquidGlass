@@ -44,7 +44,7 @@ final class QQSendButton extends Drawable {
         paint.setStrokeJoin(Paint.Join.ROUND);
     }
 
-    void update(boolean night, float dt, boolean hasEffect, float radius) {
+    void update(boolean night, float dt, boolean hasEffect, float column) {
         if (!(button instanceof TextView)) return;
         TextView label = (TextView) button;
         CharSequence text = label.getText();
@@ -74,8 +74,7 @@ final class QQSendButton extends Drawable {
                 }
             }
             if (button.getTranslationX() != appliedX) baseX = button.getTranslationX();
-            float center = QQChatLayout.sendCenter(row.getWidth(), row.getHeight(), dp, radius,
-                    row.getLayoutDirection() == View.LAYOUT_DIRECTION_RTL);
+            float center = row.getLayoutDirection() == View.LAYOUT_DIRECTION_RTL ? column : row.getWidth() - column;
             appliedX = center - button.getLeft() - button.getWidth() * .5f;
             if (button.getTranslationX() != appliedX) button.setTranslationX(appliedX);
         }
