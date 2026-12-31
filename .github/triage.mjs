@@ -15,6 +15,7 @@ export function plan(issue, comments) {
     .map(c => c.body)].join('\n').normalize('NFKC')
   // The diagnostics report lists both installed apps, even for a single-app bug.
   const description = details.replace(/^\s*com\.tencent\.(mm|mobileqq)\s+.*$/gmi, '')
+    .replace(/^\s*LSPosed\b.*·.*勾选.*$/gmi, '')
     .replace(/https?:\/\/\S+/gi, '').replace(/^\s*>.*$/gm, '')
   const qq = /QQ|企鹅/i.test(description)
   const wx = /微信|WeChat|com[ _\.]tencent[ _\.]mm/i.test(description)

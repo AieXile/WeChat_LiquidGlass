@@ -13,6 +13,14 @@ test('only the affected app and missing steps are requested', () => {
   assert.doesNotMatch(comment.body, /版本号/)
 })
 
+test('LSPosed scope is not a list of affected apps', () => {
+  const scoped = { ...issue, body: issue.body + '\nLSPosed 2.2.3 · 微信、QQ 已勾选',
+    labels: [{ name: 'bug' }, { name: 'app: 微信' }] }
+  const result = plan(scoped, [])
+  assert.deepEqual(result.add, ['app: QQ', 'needs-info'])
+  assert.deepEqual(result.remove, ['app: 微信'])
+})
+
 test('system bar gets guidance without a diagnostic request or duplicate owner reply', () => {
   const bar = { ...issue, title: '小横条没有透明这个可以改吗', body: '' }
   assert.deepEqual(plan(bar, []).add, ['system: 导航栏', 'question'])
