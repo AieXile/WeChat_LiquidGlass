@@ -44,6 +44,7 @@ final class QQPreview implements View.OnAttachStateChangeListener, ViewTreeObser
             }
             preview = new QQPreview(list, row);
             preview.attach();
+            HostDiagnostics.record(row, DiagnosticEvent.QQ_PREVIEW);
         } catch (RuntimeException | LinkageError e) {
             if (preview != null) preview.restore();
             HostDiagnostics.record(list, DiagnosticEvent.PREVIEW_ERROR);

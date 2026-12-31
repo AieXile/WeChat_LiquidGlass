@@ -33,6 +33,7 @@ final class LiquidGlassPanel extends View {
     private float mCapturedScale;
     private RenderEffect mChain;
     private int mChainH;
+    private boolean reportedDraw;
     private int mChainW;
     private final Path mClip;
     private final float mDensity;
@@ -177,6 +178,10 @@ final class LiquidGlassPanel extends View {
         if (this.mSupported && canvas.isHardwareAccelerated()) {
             try {
                 drawGlass(canvas, i, i2, f, renderNode, iArr, f2);
+                if (!reportedDraw) {
+                    reportedDraw = true;
+                    HostDiagnostics.record(this, DiagnosticEvent.HOME_DRAW);
+                }
             } catch (Throwable th) {
                 this.mSupported = false;
                 HostDiagnostics.record(this, DiagnosticEvent.RENDER);

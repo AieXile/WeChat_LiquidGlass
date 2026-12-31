@@ -13,31 +13,39 @@ import android.os.Bundle;
 public final class DiagnosticProvider extends ContentProvider {
     @Override public boolean onCreate() { return true; }
 
-    @Override public Bundle call(String method, String arg, Bundle data) {
+    @Override public synchronized Bundle call(String method, String arg, Bundle data) {
         HostApp app = HostApp.forPackage(getCallingPackage());
         if (app == null || data == null) return null;
         long token = Binder.clearCallingIdentity();
         try {
-            DiagnosticEvent event = DiagnosticEvent.valueOf(method);
+            if (!"record".equals(method) || !DiagnosticJournal.valid(arg)) return null;
             Context context = getContext();
-            String version = Diagnostics.version(context, app.pkg);
-            String state = "切换 Hook " + data.getInt("hooks")
-                    + "，" + (data.getInt("theme") == 32 ? "深色" : "浅色")
-                    + "，底栏 " + (data.getBoolean("tabs") ? TabTint.label(data.getInt("tint")) : "关闭")
-                    + "，聊天栏 " + (data.getBoolean("chat") ? "开" : "关");
-            String result = Diagnostics.now() + " · " + version + " · " + event.label;
-            if (event == DiagnosticEvent.ATTACHED || event == DiagnosticEvent.MISSING) {
-                result += data.getBoolean("exact") ? "，类名匹配" : "，结构候选 " + data.getInt("matches");
+            android.content.pm.PackageInfo info = context.getPackageManager().getPackageInfo(app.pkg, 0);
+            String build = Diagnostics.build(info);
+            if (!build.equals(data.getString("build"))) return null;
+            String[] fields = arg.split("\t");
+            DiagnosticEvent event = DiagnosticEvent.valueOf(fields[0]);
+            String state = fields[1], result = fields[2];
+            SharedPreferences prefs = Diagnostics.prefs(context);
+            boolean same = build.equals(prefs.getString(app.pkg + "build", null));
+            String history = same ? prefs.getString(app.pkg + "history", "") : "";
+            Bundle ack = new Bundle();
+            ack.putBoolean("stored", true);
+            // A previous response may have been lost after the write succeeded.
+            for (String line : history.split("\n")) if (result.equals(line)) return ack;
+            SharedPreferences.Editor editor = prefs.edit();
+            if (!same) {
+                for (DiagnosticEvent old : DiagnosticEvent.values()) editor.remove(app.pkg + old.area);
+                editor.remove(app.pkg + "failure");
+                editor.putString(app.pkg + "build", build);
             }
-            if (data.getInt("width") > 0) result += "，" + data.getInt("width") + "×" + data.getInt("height");
-            SharedPreferences.Editor editor = Diagnostics.prefs(context).edit();
+            editor.putString(app.pkg + "history", DiagnosticEvent.append(history, result));
             editor.putString(app.pkg + "state", state);
             editor.putString(app.pkg + event.area, result);
-            if (event.failure) editor.putString(app.pkg + "failure", event.area + " · " + result
-                    + "\n" + state + "\n" + Diagnostics.environment(context));
-            editor.apply();
-            return Bundle.EMPTY;
-        } catch (RuntimeException invalid) {
+            if (event.failure) editor.putString(app.pkg + "failure", Diagnostics.version(info) + " · "
+                    + event.area + " · " + result + "\n" + state + "\n" + Diagnostics.environment(context));
+            return editor.commit() ? ack : null;
+        } catch (android.content.pm.PackageManager.NameNotFoundException | RuntimeException invalid) {
             return null;
         } finally {
             Binder.restoreCallingIdentity(token);

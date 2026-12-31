@@ -54,10 +54,11 @@ final class HostSettings {
                 }
             }
             if (attempt < 5) root.postDelayed(() -> attach(activity, root, app, attempt + 1), 140);
-            else if (!wx) HostDiagnostics.record(root, DiagnosticEvent.SETTINGS_ERROR);
+            else if (!wx) HostDiagnostics.record(root, DiagnosticEvent.SETTINGS_ERROR,
+                    list == null ? "未找到 SettingOverScrollRecyclerView" : "未匹配到唯一频道开关或适配器");
         } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
             LiquidGlassModule.logErr("native settings unavailable: " + app, e);
-            HostDiagnostics.record(root, DiagnosticEvent.SETTINGS_ERROR);
+            HostDiagnostics.record(root, DiagnosticEvent.SETTINGS_ERROR, DiagnosticEvent.error(e));
         }
     }
 
@@ -75,6 +76,7 @@ final class HostSettings {
 
     static void change(String key, boolean value) {
         GlassConfig.save(key, value);
+        HostDiagnostics.record(null, DiagnosticEvent.OPTIONS, key + "=" + value);
         if (GlassConfig.FLOATING_CHAT.equals(key)) {
             if (LiquidGlassModule.app() == HostApp.QQ) QQChat.refresh(value);
             else if (!value) WeChatComposer.stopWatching();

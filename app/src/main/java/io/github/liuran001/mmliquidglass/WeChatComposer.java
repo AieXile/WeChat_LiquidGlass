@@ -67,6 +67,7 @@ final class WeChatComposer extends Drawable {
     private final View chatBackgroundRoot;
     private WeChatHeader header;
     private boolean checkHeader;
+    private int diagnosticState = -1;
     private final ViewGroup chatContent;
     private final ViewGroup messageList;
     private final ChatViewport viewport;
@@ -360,16 +361,31 @@ final class WeChatComposer extends Drawable {
         View viewFind4 = find(viewGroup, "bpe");
         View viewFind5 = find(viewGroup, "bqr");
         View viewFind6 = find(viewGroup, "bjz");
+        View frame = find(viewGroup2, "bl9");
+        View viewFind7 = find(viewGroup2, "bl8");
+        View viewFind8 = find(viewGroup2, "bkc");
+        String mismatch = HostDiagnostics.type("o44", ViewGroup.class, viewFind)
+                + HostDiagnostics.type("d9e", ViewGroup.class, viewFind2)
+                + HostDiagnostics.type("p6x", Button.class, viewFind3)
+                + HostDiagnostics.type("bpe", ImageView.class, viewFind4)
+                + HostDiagnostics.type("bqr", ImageView.class, viewFind5)
+                + HostDiagnostics.type("bjz", ImageView.class, viewFind6)
+                + HostDiagnostics.type("bl9", LinearLayout.class, frame)
+                + HostDiagnostics.type("bl8", ViewGroup.class, viewFind7)
+                + HostDiagnostics.type("bkc", ViewGroup.class, viewFind8)
+                + HostDiagnostics.type("qhl 参数", LinearLayout.LayoutParams.class, viewGroup.getLayoutParams())
+                + (frame != viewGroup.getParent() ? " qhl 父层非 bl9" : "")
+                + (viewFind != null && viewFind3 != null && viewFind.getParent() != viewFind3.getParent()
+                        ? " o44 和 p6x 父层不同" : "");
+        HostDiagnostics.record(viewGroup, DiagnosticEvent.WX_FOOTER, mismatch.isEmpty() ? "控件匹配" : mismatch);
         if (!(viewFind instanceof ViewGroup) || !(viewFind2 instanceof ViewGroup) || !(viewFind3 instanceof Button)
                 || viewFind.getParent() != viewFind3.getParent() || !(viewFind4 instanceof ImageView)
                 || !(viewFind5 instanceof ImageView) || !(viewFind6 instanceof ImageView)
                 || !(viewGroup.getLayoutParams() instanceof LinearLayout.LayoutParams)
                 || !(viewGroup.getParent() instanceof LinearLayout)
-                || find(viewGroup2, "bl9") != (view = (View) viewGroup.getParent())) {
+                || frame != (view = (View) viewGroup.getParent())) {
             return null;
         }
-        View viewFind7 = find(viewGroup2, "bl8");
-        View viewFind8 = find(viewGroup2, "bkc");
         if ((viewFind7 instanceof ViewGroup) && (viewFind8 instanceof ViewGroup)) {
             return new WeChatComposer(viewGroup, viewFind, viewFind2, (Button) viewFind3,
                     (ImageView) viewFind4, (ImageView) viewFind5, (ImageView) viewFind6,
@@ -503,7 +519,6 @@ final class WeChatComposer extends Drawable {
 
     static void installTouchHook() {
         if (touchHookInstalled) return;
-        touchHookInstalled = true;
         try {
             LiquidGlassModule.hookBefore(
                     ViewGroup.class.getMethod("dispatchTouchEvent", MotionEvent.class),
@@ -522,6 +537,7 @@ final class WeChatComposer extends Drawable {
                             }
                         }
                     });
+            touchHookInstalled = HostDiagnostics.footerHook = true;
         } catch (Throwable th) {
             LiquidGlassModule.logErr("install footer touch hook failed", th);
         }
@@ -838,6 +854,16 @@ final class WeChatComposer extends Drawable {
         updateSurfaces();
         extendBackdrop();
         boolean recording = record.getVisibility() == View.VISIBLE;
+        int state = (recording ? 1 : 0) | (hasVisiblePanelContent() ? 2 : 0)
+                | (header != null ? 4 : 0) | (isNight() ? 8 : 0)
+                | (sendButton != null && sendButton.isShown() ? 16 : 0);
+        if (state != diagnosticState) {
+            diagnosticState = state;
+            HostDiagnostics.record(row, DiagnosticEvent.WX_STATE, "顶栏=" + (header != null)
+                    + " 消息列表=" + (messageList != null) + " 扩展=" + (viewport != null)
+                    + " 壁纸=" + (chatWallpaperHolder != null) + " 语音模式=" + recording
+                    + " 面板=" + ((state & 2) != 0) + " 发送可见=" + ((state & 16) != 0));
+        }
         if (recording != (field.getVisibility() == View.VISIBLE) && recording != voiceMode) {
             setVoiceMode(recording);
         }

@@ -32,18 +32,25 @@ final class QQSettings {
         source.setAccessible(true);
         List<?> models = (List<?>) source.get(adapter);
         if (models == null || models.isEmpty()) return false;
+        // The getters moved from I/M to J/N. Their exact return types are
+        // the same two contracts as the model constructor's parameters.
+        Class<?> leftType = loader.loadClass(PREFIX + "x$b");
+        Class<?> rightType = loader.loadClass(PREFIX + "x$c");
+        Method leftOf = MemberResolver.rowGetter(row, leftType);
+        Method rightOf = MemberResolver.rowGetter(row, rightType);
+        Method labelText = label.getMethod("a");
         int channel = -1;
         for (int i = 0; i < models.size(); i++) {
             Object model = models.get(i);
             if (!row.isInstance(model)) return false;
-            Object left = row.getMethod("I").invoke(model);
+            Object left = leftOf.invoke(model);
             if (!label.isInstance(left)) continue;
-            String text = String.valueOf(label.getMethod("a").invoke(left));
+            String text = String.valueOf(labelText.invoke(left));
             if (HostSettings.TABS.equals(text)) {
                 QQPreview.update(list);
                 return true;
             }
-            if ("频道".equals(text) && toggle.isInstance(row.getMethod("M").invoke(model))) {
+            if ("频道".equals(text) && toggle.isInstance(rightOf.invoke(model))) {
                 if (channel >= 0) return false;
                 channel = i;
             }
@@ -53,8 +60,7 @@ final class QQSettings {
         Constructor<?> newLabel = label.getConstructor(CharSequence.class);
         Constructor<?> newSwitch = toggle.getConstructor(boolean.class,
                 CompoundButton.OnCheckedChangeListener.class, boolean.class);
-        Constructor<?> newRow = row.getConstructor(loader.loadClass(PREFIX + "x$b"),
-                loader.loadClass(PREFIX + "x$c"));
+        Constructor<?> newRow = row.getConstructor(leftType, rightType);
         Method checked = toggle.getMethod("f", boolean.class);
         Method change = MemberResolver.uniqueUpdate(type, item);
         Method submit = MemberResolver.uniqueUpdate(type, Array.newInstance(group, 0).getClass());
@@ -90,7 +96,17 @@ final class QQSettings {
             });
         }
 
-        Object items = Array.newInstance(item, models.size() + (colorRow == null ? 2 : 3));
+        Object report = null;
+        try {
+            Object value = loader.loadClass(PREFIX + "x$c$g")
+                    .getConstructor(CharSequence.class, boolean.class, boolean.class).newInstance("查看", true, false);
+            Object entry = newRow.newInstance(newLabel.newInstance(HostDiagnostics.OPTION), value);
+            item.getMethod("x", View.OnClickListener.class).invoke(entry, (View.OnClickListener) HostDiagnostics::show);
+            report = entry;
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
+            LiquidGlassModule.logErr("QQ diagnostics row", e);
+        }
+        Object items = Array.newInstance(item, models.size() + (colorRow == null ? 2 : 3) + (report == null ? 0 : 1));
         int index = 0;
         for (int i = 0; i < models.size(); i++) {
             Array.set(items, index++, models.get(i));
@@ -98,13 +114,16 @@ final class QQSettings {
                 Array.set(items, index++, tabsRow);
                 if (colorRow != null) Array.set(items, index++, colorRow);
                 Array.set(items, index++, chatRow);
+                if (report != null) Array.set(items, index++, report);
             }
         }
         Object groups = Array.newInstance(group, 1);
         Array.set(groups, 0, group.getConstructor(items.getClass()).newInstance(items));
         submit.invoke(adapter, groups);
         QQPreview.update(list);
-        if (colorRow != null) HostDiagnostics.record(list, DiagnosticEvent.SETTINGS);
+        HostDiagnostics.record(list, DiagnosticEvent.SETTINGS, "行=" + leftOf.getName() + "/" + rightOf.getName()
+                + " 更新=" + submit.getName() + "/" + change.getName()
+                + " 颜色=" + (colorRow != null) + " 诊断=" + (report != null));
         LiquidGlassModule.log(4, "QQ native rows added after channel: " + submit.getName() + "/" + change.getName());
         return true;
     }

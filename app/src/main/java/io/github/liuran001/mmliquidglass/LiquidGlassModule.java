@@ -117,7 +117,20 @@ public class LiquidGlassModule extends XposedModule {
             return;
         }
         sApp = hostAppForProcess;
+        HostDiagnostics.framework = getFrameworkName() + " " + getFrameworkVersion() + " API " + getApiVersion();
         loadAppearance();
+        // A direct launch can build the AIO before the first activity resumes.
+        if (hostAppForProcess == HostApp.QQ) {
+            try {
+                hookBefore(Instrumentation.class.getMethod("callApplicationOnCreate", android.app.Application.class),
+                        chain -> {
+                            android.app.Application qq = (android.app.Application) chain.getArg(0);
+                            if (HostApp.QQ.pkg.equals(qq.getPackageName())) GlassConfig.load(qq);
+                        });
+            } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
+                logErr("QQ early config unavailable", e);
+            }
+        }
         try {
             hook(Instrumentation.class.getMethod("callActivityOnResume", Activity.class)).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(new LiquidGlassModule$$ExternalSyntheticLambda2(hostAppForProcess));
             log(4, "hooked Instrumentation.callActivityOnResume for " + String.valueOf(hostAppForProcess) + " (" + hostAppForProcess.launcherActivity + ")");
@@ -127,6 +140,9 @@ public class LiquidGlassModule extends XposedModule {
     }
 
     static /* synthetic */ Object lambda$onModuleLoaded$2(HostApp hostApp, XposedInterface.Chain chain) throws Throwable {
+        if (hostApp == HostApp.QQ && chain.getArg(0) instanceof Activity) {
+            GlassConfig.load((Activity) chain.getArg(0));
+        }
         Object objProceed = chain.proceed();
         try {
             Object arg = chain.getArg(0);
@@ -197,6 +213,8 @@ public class LiquidGlassModule extends XposedModule {
         if (hostAppForPackage == HostApp.WECHAT) {
             WeChatComposer.installTouchHook();
             WeChatMenus.install();
+        } else if (hostAppForPackage == HostApp.QQ) {
+            QQChatMode.install(this, packageLoadedParam.getDefaultClassLoader());
         }
     }
 
@@ -205,6 +223,7 @@ public class LiquidGlassModule extends XposedModule {
     }
 
     static void logErr(String str, Throwable th) {
+        HostDiagnostics.error(str, th);
         Log.e(TAG, str, th);
     }
 }

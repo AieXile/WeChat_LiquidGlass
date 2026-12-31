@@ -19,7 +19,7 @@ final class QQChatGlass extends Drawable {
     private final QQGlassMotion primary, secondary;
     private final ScrollEdge edge;
     private final QQChatHeader header;
-    private boolean dark, reported;
+    private boolean dark, reported, sampledSwipe;
 
     QQChatGlass(QQChatLayout<View> views, QQChatShadows shadows) {
         bar = (ViewGroup) views.title;
@@ -47,7 +47,7 @@ final class QQChatGlass extends Drawable {
         boolean changed = header.update(views.back, views.menu, primary.moving() || secondary.moving());
         changed |= primary.update(header.back);
         changed |= secondary.update(header.actions);
-        if (Build.VERSION.SDK_INT >= 31 && edge != null) changed |= edge.changed();
+        if (Build.VERSION.SDK_INT >= 31 && edge != null) changed |= edge.changed(views.messageScrollChanged);
         if (changed || dark != night) invalidateSelf();
         dark = night;
     }
@@ -58,12 +58,17 @@ final class QQChatGlass extends Drawable {
         if (Build.VERSION.SDK_INT >= 31 && edge != null && c.isHardwareAccelerated()) {
             source = edge.draw(c, dark);
             inset = edge.pad;
+            if (source != null && sampledSwipe != edge.sampledHorizontalScroll) {
+                sampledSwipe = edge.sampledHorizontalScroll;
+                HostDiagnostics.record(bar, DiagnosticEvent.QQ_TITLE_SWIPE,
+                        views.page + (sampledSwipe ? "已按消息横移取样" : "当前取样区无横移"));
+            }
         }
         drawGroup(c, primary, 0, source, inset);
         drawGroup(c, secondary, 1, source, inset);
         if (!reported && !header.back.isEmpty() && !header.actions.isEmpty()) {
             reported = true;
-            bar.post(() -> HostDiagnostics.record(bar, DiagnosticEvent.QQ_TITLE_DRAW));
+            HostDiagnostics.record(bar, DiagnosticEvent.QQ_TITLE_DRAW, views.page);
         }
     }
 

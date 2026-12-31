@@ -20,6 +20,8 @@ final class GlassConfig {
     private static boolean defaultBlack;
     private static SharedPreferences local;
 
+    static synchronized boolean chatEnabled() { return local != null && floatingChat; }
+
     private GlassConfig() {
     }
 
@@ -33,6 +35,7 @@ final class GlassConfig {
             floatingChat = local.getBoolean(FLOATING_CHAT, true);
             readColor();
         } catch (Throwable th) {
+            local = null;
             LiquidGlassModule.logErr("config load failed", th);
         }
     }

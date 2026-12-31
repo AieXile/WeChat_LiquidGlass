@@ -327,7 +327,9 @@ final class LiquidGlassInstaller {
             this.val$host.getViewTreeObserver().removeOnGlobalLayoutListener(this);
             if (this.val$host != sHostRef.get()) return;
             this.val$host.attach();
-            HostDiagnostics.record(this.val$tabView, DiagnosticEvent.ATTACHED);
+            HostDiagnostics.record(this.val$tabView, DiagnosticEvent.ATTACHED,
+                    "导航预留px=" + sNavigationInset + " 间距dp=" + GlassConfig.barOffsetDp
+                    + " 硬件加速=" + this.val$tabView.isHardwareAccelerated());
             if (LiquidGlassModule.app() == HostApp.WECHAT) WeChatHeader.home(this.val$host.getRootView());
             int initial = LiquidGlassModule.app() == HostApp.WECHAT
                     ? visibleTabSelection(sTabRowRef.get()) : TabBarBridge.currentIndex(this.val$tabView);

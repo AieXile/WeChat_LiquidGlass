@@ -43,7 +43,8 @@ final class QQDock extends Drawable {
     private int width, height, rowHeight, scroll, lastX, lastY, left, top;
     private int startPadding, endPadding, inset, accent;
     private float radius;
-    private boolean dark, failed, reported, joined;
+    private boolean dark, failed, reported, toolsReported, joined;
+    private int lastState = -1;
     private RenderNode raw;
     private Shader sheen, divider;
     private long lastFrame;
@@ -59,9 +60,10 @@ final class QQDock extends Drawable {
         dp = row.getResources().getDisplayMetrics().density;
         pad = Math.round(20 * dp);
         renderer = new KyantGlassRenderer(dp, false);
-        send = new QQSendButton(views.send, row, dp);
-        reply = new QQReply((android.widget.EditText) editor);
-        spacing = new QQInputSpacing(editor, views.send, dp);
+        // A mute notice owns its own hit targets. Only draw the backdrop.
+        send = editor == null ? null : new QQSendButton(views.send, row, dp);
+        reply = editor == null ? null : new QQReply((android.widget.EditText) editor);
+        spacing = editor == null ? null : new QQInputSpacing(editor, views.send, dp);
         if (tools != null) {
             startPadding = tools.getPaddingStart();
             endPadding = tools.getPaddingEnd();
@@ -84,6 +86,20 @@ final class QQDock extends Drawable {
             spaceTools();
         }
         joined = total > h;
+        boolean sendVisible = views.send != null && views.send.isShown();
+        boolean focusedEditor = editor != null && editor.hasFocus();
+        int state = (joined ? 1 : 0) | (tools == null ? 2 : !tools.isShown() ? 4 : 0)
+                | (sendVisible ? 8 : 0) | (focusedEditor ? 16 : 0) | (night ? 32 : 0)
+                | (failed ? 64 : 0) | (views.noticeList != null && views.noticeList.isShown() ? 128 : 0);
+        if (state != lastState && w > 0 && h > 0) {
+            lastState = state;
+            HostDiagnostics.record(row, DiagnosticEvent.QQ_DOCK, views.page + (editor == null ? "禁言" : joined ? "双排" : "未合并")
+                    + " 输入高=" + h + " 工具栏=" + (tools == null ? "缺失"
+                    : !tools.isShown() || tools.getAlpha() <= 0 ? "隐藏"
+                    : tools.getVisibility() + "/" + tools.getHeight() + " 偏移=" + (pos[1] - anchor[1]))
+                    + " 发送可见=" + sendVisible + " 焦点=" + focusedEditor
+                    + " 夜间=" + night + " 降级=" + failed + " " + QQChatMode.status());
+        }
         left = anchor[0] - origin[0];
         top = anchor[1] - origin[1];
         View root = host.getRootView();
@@ -91,12 +107,17 @@ final class QQDock extends Drawable {
         int corner = joined && anchor[0] == 0 && w == root.getWidth() ? screenCorner() : 0;
         float targetSide = Math.min(QQChatLayout.dockSide(dp, corner, gap), w * .08f);
         float glassHeight = total - (joined ? dp : 2 * dp);
+        float glassTop = top + dp;
+        if (editor == null) {
+            glassHeight = Math.min(glassHeight, Math.max(54 * dp, views.muteLabel.getHeight() + 24 * dp));
+            glassTop = top + (total - glassHeight) * .5f;
+        }
         float targetRadius = Math.min(w * .5f - targetSide,
                 QQChatLayout.dockRadius(glassHeight, dp, corner, gap));
         boolean animate = ValueAnimator.areAnimatorsEnabled();
         boolean moving = motion.update(now, targetSide, targetRadius, animate && width == w && height > 0);
         if (moving) host.postInvalidateOnAnimation();
-        next.set(left + motion.side, top + dp, left + w - motion.side, top + dp + glassHeight);
+        next.set(left + motion.side, glassTop, left + w - motion.side, glassTop + glassHeight);
         boolean resized = width != w || height != total || rowHeight != h || dark != night;
         float nextRadius = Math.min(motion.radius, Math.min(next.width(), next.height()) * .5f);
         int nextAccent = TabTint.focusTint(GlassConfig.tabColor, night);
@@ -108,15 +129,17 @@ final class QQDock extends Drawable {
                     new float[]{.08f, .19f, .81f, .92f}, Shader.TileMode.CLAMP);
         }
         accent = nextAccent;
-        reply.update(accent);
         radius = nextRadius;
         body.set(next);
-        float column = QQChatLayout.columnInset(motion.side, h, dp, radius);
-        boolean hasEffect = views.effect != null && views.effect.isShown();
-        send.update(night, dt, hasEffect, column);
-        float targetColumn = QQChatLayout.columnInset(targetSide, h, dp, targetRadius);
-        spacing.update(column, targetColumn, moving, views.send.getBackground() == send, reply.active() && !hasEffect);
-        positionInlineTools();
+        if (editor != null) {
+            reply.update(accent);
+            float column = QQChatLayout.columnInset(motion.side, h, dp, radius);
+            boolean hasEffect = views.effect != null && views.effect.isShown();
+            send.update(night, dt, hasEffect, column);
+            float targetColumn = QQChatLayout.columnInset(targetSide, h, dp, targetRadius);
+            spacing.update(column, targetColumn, moving, views.send.getBackground() == send, reply.active() && !hasEffect);
+            positionInlineTools();
+        }
         if (resized) {
             width = w;
             height = total;
@@ -126,7 +149,7 @@ final class QQDock extends Drawable {
                     night ? 0x303b4354 : 0x57ffffff, night ? 0x50131a26 : 0x2cd0daea,
                     Shader.TileMode.CLAMP);
         }
-        float focused = editor.hasFocus() ? 1 : 0;
+        float focused = focusedEditor ? 1 : 0;
         if (animate) focus.animateTo(focused);
         else focus.snapTo(focused);
         changed |= focus.isRunning();
@@ -137,7 +160,7 @@ final class QQDock extends Drawable {
             if (child != null) child.getLocationInWindow(pos);
             int y = child == null ? 0 : pos[1];
             if (resized || raw == null || !raw.hasDisplayList() || lastX != anchor[0]
-                    || lastY != anchor[1] || first != child || scroll != y || messages.isDirty()
+                    || lastY != anchor[1] || first != child || scroll != y || messages.isDirty() || views.messageScrollChanged
                     || (wallpaper != null && wallpaper.isDirty())) {
                 first = child;
                 scroll = y;
@@ -310,7 +333,8 @@ final class QQDock extends Drawable {
         if (y >= height + pad || y + source.getHeight() <= -pad) return;
         int save = c.save();
         try {
-            c.translate(pos[0] - anchor[0], y);
+            int scrollX = source == wallpaper ? 0 : source.getScrollX();
+            c.translate(QQChatLayout.messageX(pos[0], anchor[0], scrollX), y);
             source.draw(c);
         } finally {
             c.restoreToCount(save);
@@ -350,8 +374,12 @@ final class QQDock extends Drawable {
             }
             if (!reported) {
                 reported = true;
-                row.post(() -> HostDiagnostics.record(row, DiagnosticEvent.QQ_CHAT_DRAW));
-                if (joined) tools.post(() -> HostDiagnostics.record(tools, DiagnosticEvent.QQ_TOOLS_DRAW));
+                HostDiagnostics.record(row, editor == null ? DiagnosticEvent.QQ_MUTED_DRAW
+                        : DiagnosticEvent.QQ_CHAT_DRAW, views.page);
+            }
+            if (joined && !toolsReported) {
+                toolsReported = true;
+                HostDiagnostics.record(tools, DiagnosticEvent.QQ_TOOLS_DRAW, views.page);
             }
         } finally {
             c.restoreToCount(save);
@@ -362,9 +390,11 @@ final class QQDock extends Drawable {
         releaseTool();
         effect.restore();
         expand.restore();
-        send.restore();
-        reply.restore();
-        spacing.restore();
+        if (editor != null) {
+            send.restore();
+            reply.restore();
+            spacing.restore();
+        }
         if (tools != null && inset > 0 && tools.getPaddingStart() == startPadding + inset
                 && tools.getPaddingEnd() == endPadding + inset) {
             tools.setPaddingRelative(startPadding, tools.getPaddingTop(), endPadding, tools.getPaddingBottom());

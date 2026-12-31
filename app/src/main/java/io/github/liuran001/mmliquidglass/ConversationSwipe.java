@@ -40,6 +40,7 @@ final class ConversationSwipe extends Drawable implements View.OnAttachStateChan
             }
         }
         list.setTag(TAG, new ConversationSwipe(list));
+        HostDiagnostics.record(list, DiagnosticEvent.WX_SWIPE, list.getClass().getSimpleName());
     }
 
     private final ViewGroup list;
@@ -163,6 +164,7 @@ final class ConversationSwipe extends Drawable implements View.OnAttachStateChan
             }
             start = offset + Math.copySign(slop, dx);
             captured = dragging = true;
+            HostDiagnostics.record(list, DiagnosticEvent.WX_SWIPE_HIT);
             pressed = -1;
             list.removeCallbacks(this);
         }

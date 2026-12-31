@@ -40,6 +40,7 @@ final class WeChatMenus implements View.OnAttachStateChangeListener, ViewTreeObs
                         new WeChatMenus(popup, view, anchor.getRootView());
                     }
                 });
+                HostDiagnostics.menuHooks++;
             } catch (ReflectiveOperationException | RuntimeException e) {
                 LiquidGlassModule.logErr("popup style unavailable", e);
             }
@@ -59,6 +60,7 @@ final class WeChatMenus implements View.OnAttachStateChangeListener, ViewTreeObs
         content.getViewTreeObserver().removeOnPreDrawListener(this);
         try {
             if (!style()) restore();
+            else HostDiagnostics.record(content, DiagnosticEvent.WX_POPUP);
         } catch (RuntimeException e) {
             restore();
             LiquidGlassModule.logErr("menu layout skipped", e);

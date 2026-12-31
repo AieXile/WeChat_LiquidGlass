@@ -28,7 +28,46 @@ final class QQChatChrome {
         originalTitleHeight = params != null && params.height > 0 ? params.height : title.getHeight();
     }
 
-    void update(QQChatLayout<View> views, boolean dark) {
+    private int previousNotice = -1;
+    private View card;
+
+    int noticeGap(QQChatLayout<View> views) {
+        card = null;
+        View title = views.title, cards = views.noticeList, blur = views.noticeBlur;
+        if (title == null || cards == null || !title.isShown() || !cards.isShown()
+                || !views.messages.isShown() || blur.isClickable()) return -1;
+        float dp = title.getResources().getDisplayMetrics().density;
+        if (cards.getHeight() <= 0 || cards.getHeight() > 88 * dp || title.getWidth() <= 0
+                || Math.abs(cards.getWidth() - title.getWidth()) > 2 * dp) return -1;
+        View item = views.noticeItem();
+        if (item == null || item.getHeight() <= 0 || item.getHeight() > cards.getHeight()) return -1;
+        // The full-height clickable scrim belongs to the expanded sheet.
+        if (blur.getParent() instanceof View && blur.getParent().getParent() instanceof ViewGroup) {
+            ViewGroup host = (ViewGroup) blur.getParent().getParent();
+            View scrim = host.getChildAt(0);
+            if (scrim != null && scrim.getClass() == View.class && scrim.isShown()
+                    && scrim.getHeight() > cards.getHeight()) return -1;
+        }
+        title.getLocationInWindow(pos);
+        int x = pos[0], bottom = pos[1] + title.getHeight();
+        cards.getLocationInWindow(pos);
+        int top = pos[1];
+        if (Math.abs(x - pos[0]) > 2 * dp) return -1;
+        item.getLocationInWindow(pos);
+        if (pos[1] < top - 2 * dp || pos[1] + item.getHeight() > top + cards.getHeight() + 2 * dp) return -1;
+        if (blur.isShown()) {
+            blur.getLocationInWindow(pos);
+            if (Math.abs(pos[0] - x) > 2 * dp || Math.abs(pos[1] - top) > 3 * dp
+                    || Math.abs(blur.getWidth() - cards.getWidth()) > 2 * dp
+                    || Math.abs(blur.getHeight() - cards.getHeight()) > 8 * dp) return -1;
+        }
+        views.messages.getLocationInWindow(pos);
+        int gap = QQChatLayout.noticeGap(bottom, pos[1], top, cards.getHeight(), dp);
+        if (gap >= 0) card = views.noticeCard();
+        return gap;
+    }
+
+    void update(QQChatLayout<View> views, boolean dark, int notice) {
         for (Fill fill : fills) fill.used = false;
         for (PanelIcon icon : panelIcons) icon.used = false;
         // The two blur wrappers move independently of the controls during
@@ -42,17 +81,72 @@ final class QQChatChrome {
             }
         }
         View row = views.row;
-        float dp = row.getResources().getDisplayMetrics().density;
+        float dp = views.messages.getResources().getDisplayMetrics().density;
         int tolerance = Math.max(2, Math.round(2 * dp));
         if (views.title != null && views.title.getParent() instanceof ViewGroup) {
             ViewGroup parent = (ViewGroup) views.title.getParent();
             match(views, parent, parent, true, tolerance);
             fill(parent, false, dark, dp);
+            if (notice >= 0) {
+                if (views.noticeBlur.isShown()) hide(views.noticeBlur, null);
+                // QQ draws the wide strip and the inset card independently.
+                // Never change the clickable root, its foreground, or the press mask.
+                plainBackground(views.noticeList, dark, dp);
+                plainBackground((View) views.noticeList.getParent(), dark, dp);
+                plainBackground((View) views.noticeBlur.getParent(), dark, dp);
+                if (card != null && (card.getBackground() == null || !card.getBackground().isStateful())) {
+                    fill(card, true, dark, dp);
+                    View backing = ((ViewGroup) card).getChildAt(0);
+                    if (backing != null && backing.getClass() == View.class && !backing.isClickable()
+                            && ((ViewGroup) card).getChildCount() == 3) plainBackground(backing, dark, dp);
+                }
+            }
+            int mode = notice < 0 ? -1 : notice == 0 ? 0 : 1;
+            if (previousNotice != mode) {
+                previousNotice = mode;
+                HostDiagnostics.record(views.title, DiagnosticEvent.QQ_NOTICE, views.page
+                        + (mode < 0 ? "原生" : mode == 0 ? "直接叠加" : "补绘间隙=" + notice)
+                        + " 卡片结构=" + (card != null));
+            }
             for (int i = 0; i < parent.getChildCount(); i++) {
                 View line = parent.getChildAt(i);
                 if (line instanceof ImageView && !line.isClickable() && line.getWidth() == parent.getWidth()
                         && line.getHeight() <= tolerance && line.getTop() == views.title.getBottom()) hide(line, null);
             }
+        }
+        if (row != null) bottom(views, dark, dp, tolerance);
+        for (int i = hidden.size() - 1; i >= 0; i--) {
+            if (!hidden.get(i).used) hidden.remove(i).restore();
+        }
+        for (int i = fills.size() - 1; i >= 0; i--) {
+            if (!fills.get(i).used) fills.remove(i).restore();
+        }
+        for (int i = panelIcons.size() - 1; i >= 0; i--) {
+            if (!panelIcons.get(i).used) panelIcons.remove(i).restore();
+        }
+    }
+
+    private void plainBackground(View v, boolean dark, float dp) {
+        Drawable bg = v.getBackground();
+        if (bg == null || !bg.isStateful()) fill(v, false, dark, dp);
+    }
+
+    private void bottom(QQChatLayout<View> views, boolean dark, float dp, int tolerance) {
+        View row = views.row;
+        if (views.muteLabel != null) {
+            match(views, row, row, false, tolerance);
+            // The label, icon and disabled input stay entirely under QQ's control.
+            for (View v = (View) views.muteLabel.getParent(); v != null; v = (View) v.getParent()) {
+                plainBackground(v, dark, dp);
+                if (v == row || !(v.getParent() instanceof View)) break;
+            }
+            ViewGroup input = (ViewGroup) views.muteInput;
+            if (!(input.getChildAt(0) instanceof ViewGroup)) return;
+            ViewGroup inner = (ViewGroup) input.getChildAt(0);
+            plainBackground(input, dark, dp);
+            plainBackground(inner, dark, dp);
+            hideLine(inner, row.getWidth(), tolerance);
+            return;
         }
         View container = row;
         for (View v = row; v.getParent() instanceof View; ) {
@@ -73,20 +167,15 @@ final class QQChatChrome {
         }
         if (container != row && row.getParent() instanceof ViewGroup) {
             ViewGroup parent = (ViewGroup) row.getParent();
-            View line = parent.getChildAt(0);
-            if (line instanceof ImageView && !line.isClickable() && line.getTop() == 0
-                    && line.getHeight() <= tolerance && line.getWidth() == row.getWidth()) hide(line, null);
+            hideLine(parent, row.getWidth(), tolerance);
             sections(parent, dark, dp);
         }
-        for (int i = hidden.size() - 1; i >= 0; i--) {
-            if (!hidden.get(i).used) hidden.remove(i).restore();
-        }
-        for (int i = fills.size() - 1; i >= 0; i--) {
-            if (!fills.get(i).used) fills.remove(i).restore();
-        }
-        for (int i = panelIcons.size() - 1; i >= 0; i--) {
-            if (!panelIcons.get(i).used) panelIcons.remove(i).restore();
-        }
+    }
+
+    private void hideLine(ViewGroup parent, int width, int tolerance) {
+        View line = parent.getChildAt(0);
+        if (line instanceof ImageView && !line.isClickable() && line.getTop() == 0
+                && line.getHeight() <= tolerance && line.getWidth() == width) hide(line, null);
     }
 
     // QQ can insert a horizontally scrolling strip above the editor. Only
@@ -251,6 +340,8 @@ final class QQChatChrome {
     }
 
     void restore() {
+        card = null;
+        previousNotice = -1;
         originalTitleHeight = 0;
         for (Layer layer : hidden) layer.restore();
         hidden.clear();

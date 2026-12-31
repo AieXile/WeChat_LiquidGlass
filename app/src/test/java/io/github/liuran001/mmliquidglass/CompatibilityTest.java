@@ -4,6 +4,77 @@ package io.github.liuran001.mmliquidglass;
 public final class CompatibilityTest {
     static class Item {}
     static class Group {}
+    static class OldModel {
+        public Item I() { return null; }
+        public Group M() { return null; }
+        private boolean n() { return true; }
+    }
+    static class NewModel {
+        public void I(Item ignored) {}
+        public Item J() { return null; }
+        public Object M() { return null; }
+        public Group N() { return null; }
+        private Item other() { return null; }
+        public boolean m() { return false; }
+        public boolean m(int ignored) { return false; }
+        public static boolean extra() { return true; }
+    }
+    static class Ambiguous {
+        public Item I() { return null; }
+        public Item J() { return null; }
+        boolean m() { return false; }
+        boolean n() { return false; }
+    }
+
+    private static void checkSelectors() throws Exception {
+        assert MemberResolver.simpleInputGetter(OldModel.class).getName().equals("n");
+        assert MemberResolver.simpleInputGetter(NewModel.class).getName().equals("m");
+        assert MemberResolver.rowGetter(OldModel.class, Item.class).getName().equals("I");
+        assert MemberResolver.rowGetter(OldModel.class, Group.class).getName().equals("M");
+        assert MemberResolver.rowGetter(NewModel.class, Item.class).getName().equals("J");
+        assert MemberResolver.rowGetter(NewModel.class, Group.class).getName().equals("N");
+        for (Class<?> type : new Class<?>[]{Unknown.class, Ambiguous.class}) {
+            try {
+                MemberResolver.simpleInputGetter(type);
+                throw new AssertionError("accepted non-unique input selector");
+            } catch (NoSuchMethodException expected) { }
+            try {
+                MemberResolver.rowGetter(type, Item.class);
+                throw new AssertionError("accepted non-unique row getter");
+            } catch (NoSuchMethodException expected) { }
+        }
+    }
+
+    private static void checkJournal() {
+        DiagnosticJournal journal = new DiagnosticJournal("", 0, 0);
+        journal.add(DiagnosticEvent.CHAT_LAYOUT, "on", "first failure");
+        journal.add(DiagnosticEvent.CHAT_BOUND, "on", "then recovery");
+        journal.drain(row -> false);
+        assert journal.pending() == 2;
+        journal = new DiagnosticJournal(journal.history(), journal.pending(), journal.dropped());
+        journal.drain(row -> row.startsWith("CHAT_LAYOUT\t"));
+        assert journal.pending() == 1;
+        journal.drain(row -> row.startsWith("CHAT_BOUND\t"));
+        assert journal.pending() == 0 && journal.report().equals("on\nfirst failure\nthen recovery");
+        String history = "";
+        for (int i = 0; i < 25; i++) {
+            journal.add(DiagnosticEvent.RESUME, "on", "event" + i);
+            history = DiagnosticEvent.append(history, "event" + i);
+        }
+        assert journal.pending() == 20 && journal.dropped() == 5;
+        assert journal.report().equals("on\n" + history);
+        assert history.startsWith("event5\n") && history.endsWith("event24");
+        assert !DiagnosticJournal.valid("RESUME\ton\tbad\nentry");
+        assert !DiagnosticJournal.valid("OTHER\ton\tentry");
+        assert DiagnosticJournal.detail("A\rB").isEmpty();
+        assert DiagnosticJournal.detail("A\tB").isEmpty();
+        assert DiagnosticJournal.detail("a".repeat(513)).length() == 512;
+        RuntimeException error = new IllegalArgumentException("private test input");
+        error.setStackTrace(new StackTraceElement[]{
+                new StackTraceElement("host.Account", "privateMethod", "secret", 4),
+                new StackTraceElement("io.github.liuran001.mmliquidglass.QQChat", "bind", "secret", 9)});
+        assert DiagnosticEvent.error(error).equals("IllegalArgumentException @ QQChat.bind:9");
+    }
     static class QQ70 {
         public void e0(Item row) {}
         public void k0(Group[] group) {}
@@ -72,6 +143,7 @@ public final class CompatibilityTest {
         final String type;
         final Node[] children;
         String id = "";
+        int scrollX;
         boolean visible = true, end;
         Node(String type, Node... children) { this.type = type; this.children = children; }
     }
@@ -92,6 +164,7 @@ public final class CompatibilityTest {
             public String type(Node n) { return n.type; }
             public String id(Node n) { return n.id; }
             public boolean visible(Node n) { return n.visible; }
+            public int scrollX(Node n) { return n.scrollX; }
             public boolean alignedEnd(Node n) { return n.end; }
             public boolean wallpaper(Node n) { return n.type.equals("wallpaper"); }
             public int count(Node n) { return n.children.length; }
@@ -115,9 +188,79 @@ public final class CompatibilityTest {
         Node upper = new Node(QQChatLayout.BLUR), lower = new Node(QQChatLayout.BLUR);
         Node root = new Node(QQChatLayout.ROOT, wallpaper, upper, title, list, lower, normal, tools);
         assert layout.locate(root) && layout.row == normal && layout.editor == field && layout.send == send;
+        layout.updateMessageScroll();
+        assert !layout.messageScrollChanged;
+        // The second attached message spans the normal list and two overlays.
+        int previous = 0;
+        for (int offset : new int[]{3, 25, 64, 64, 21, 1, 0, 0, -2, 0}) {
+            list.children[1].scrollX = offset;
+            layout.updateMessageScroll();
+            assert layout.messageScrollChanged == (previous != offset);
+            for (int origin : new int[]{0, 43, -20}) {
+                assert QQChatLayout.messageX(37, origin, offset) + origin == 37 - offset;
+            }
+            previous = offset;
+        }
+        list.children[1].scrollX = 41;
+        layout.updateMessageScroll();
+        layout.messages = new Node(QQChatLayout.LIST);
+        layout.updateMessageScroll();
+        assert layout.messageScrollChanged;
+        layout.updateMessageScroll();
+        assert !layout.messageScrollChanged;
+        list.children[1].scrollX = 0;
+        layout.messages = list;
         assert layout.menu == menu && layout.back == back && layout.title == title;
         assert layout.tools == tools && layout.wallpaper == wallpaper;
         assert layout.blurLayers.size() == 2 && layout.blurLayers.contains(upper) && layout.blurLayers.contains(lower);
+        assert !layout.compactRow && layout.noticeBlur == null;
+        Node noticeBlur = new Node(QQChatLayout.NOTICE_BLUR);
+        Node cards = new Node("androidx.recyclerview.widget.RecyclerView", compact);
+        Node body = new Node("android.widget.RelativeLayout", cards, extra);
+        Node notice = new Node(QQChatLayout.NOTICES, noticeBlur, body);
+        assert layout.locate(new Node(QQChatLayout.ROOT, title, list, normal, notice));
+        assert layout.noticeBlur == noticeBlur && layout.noticeList == cards && !layout.compactRow;
+        assert layout.noticeCard() == null;
+        String frame = "android.widget.FrameLayout";
+        Node mask = new Node("android.view.View");
+        Node card = new Node(frame, mask, new Node("android.widget.RelativeLayout"), mask);
+        Node item = new Node(QQChatLayout.NOTICE_ITEM, new Node(frame, new Node(frame), card));
+        cards.children[0] = item;
+        assert layout.noticeCard() == card;
+        cards.children[0] = new Node(QQChatLayout.NOTICE_ITEM, extra);
+        assert layout.noticeItem() != null && layout.noticeCard() == null;
+        cards.children[0] = item;
+        noticeBlur.visible = false;
+        assert layout.locate(new Node(QQChatLayout.ROOT, title, list, normal, notice));
+        assert layout.noticeCard() == card;
+        noticeBlur.visible = true;
+        item.visible = false;
+        assert layout.noticeCard() == null;
+        item.visible = true;
+        body.children[0] = new Node(cards.type, item, item);
+        assert layout.locate(new Node(QQChatLayout.ROOT, title, list, normal, notice));
+        assert layout.noticeCard() == null;
+        body.children[0] = cards;
+        assert layout.locate(new Node(QQChatLayout.ROOT, normal, list, notice, notice));
+        assert layout.noticeBlur == null && layout.noticeList == null;
+        assert layout.locate(new Node(QQChatLayout.ROOT, normal, list, notice, new Node(QQChatLayout.NOTICES)));
+        assert layout.noticeBlur == null && layout.noticeList == null;
+        Node wrongSend = new Node("unknown.SendButton");
+        wrongSend.id = "send_btn";
+        assert !layout.locate(new Node(QQChatLayout.ROOT, list, new Node(normal.type, field, wrongSend)));
+        assert layout.summary().contains(QQChatLayout.SEND) && layout.summary().contains(wrongSend.type);
+        assert !layout.locate(new Node(QQChatLayout.ROOT, list, new Node("unknown.Row", field, send)));
+        assert layout.summary().contains("unknown.Row");
+        assert layout.locate(root) && !layout.summary().contains("unknown.");
+        assert layout.locate(new Node(QQChatLayout.ROOT, normal, list,
+                new Node(QQChatLayout.NOTICES, lower, body)));
+        assert layout.noticeBlur == null;
+        cards.visible = false;
+        assert layout.locate(new Node(QQChatLayout.ROOT, normal, list, notice));
+        assert layout.noticeList == null;
+        cards.visible = true;
+        assert layout.locate(new Node(QQChatLayout.ROOT, normal, new Node(QQChatLayout.LIST, notice)));
+        assert layout.noticeList == null;
         Node icon = new Node("android.widget.ImageView");
         Node badge = new Node("com.tencent.mobileqq.tianshu.ui.RedTouch", icon, extra);
         Node tile = new Node("android.widget.RelativeLayout", new Node("android.widget.LinearLayout", badge), extra);
@@ -142,6 +285,7 @@ public final class CompatibilityTest {
         normal.visible = false;
         assert layout.locate(new Node(QQChatLayout.ROOT, list, normal, compact));
         assert layout.row == compact && layout.send == send && layout.tools == null && layout.title == null;
+        assert layout.compactRow && layout.noticeList == null;
         assert layout.blurLayers.isEmpty();
         normal.visible = true;
         send.id = "unknown";
@@ -177,6 +321,37 @@ public final class CompatibilityTest {
         assert layout.locate(new Node(QQChatLayout.ROOT, list, new Node(normal.type, inline, field, send)));
         assert !layout.locate(new Node(QQChatLayout.ROOT, list, new Node(normal.type, field, send, send)));
         assert !layout.locate(new Node(QQChatLayout.ROOT, list, new Node(normal.type, field, inline)));
+
+        // QQ 17600 keeps its input children locally visible while hiding
+        // the row. The independent, id-less panel is the only active UI.
+        String layer = "com.tencent.aio.part.root.panel.content.thirdLevel.mvx.vb.ThirdLevelVB$onCreateView$container$1";
+        Node label = new Node("android.widget.TextView");
+        Node line = new Node("android.widget.LinearLayout", icon, label);
+        Node muted = new Node(frame, new Node(frame, line));
+        Node wrap = new Node(QQChatLayout.INPUT_WRAP, new Node(line.type, icon, new Node(line.type), normal));
+        Node group = new Node(QQChatLayout.ROOT, list, lower, new Node(layer, tools, wrap, title, muted));
+        tools.visible = normal.visible = false;
+        assert layout.locate(group) && layout.row == muted && layout.title == title;
+        assert layout.muteLabel == label && layout.muteInput == wrap && layout.muteTools == tools && layout.muteRow == normal;
+        assert layout.editor == null && layout.send == null && layout.tools == null;
+        assert !layout.locate(new Node(QQChatLayout.ROOT, list, new Node(layer, tools, wrap, title, muted, muted)));
+        assert layout.canStyleTitle() && layout.muteLabel == null;
+        assert !layout.locate(new Node(QQChatLayout.ROOT, list, title, new Node(layer, tools, wrap), muted));
+        assert !layout.locate(new Node(QQChatLayout.ROOT, list, title, tools, wrap, muted));
+        assert !layout.locate(new Node(QQChatLayout.ROOT, list, title, title)) && !layout.canStyleTitle();
+        assert !layout.locate(new Node(QQChatLayout.ROOT, list, title, list)) && !layout.canStyleTitle();
+        label.visible = false;
+        assert !layout.locate(group) && layout.canStyleTitle();
+        label.visible = true;
+        tools.visible = true;
+        assert !layout.locate(group) && layout.canStyleTitle();
+        normal.visible = true;
+        muted.visible = false;
+        assert layout.locate(group) && layout.editor == field && layout.send == send && layout.tools == tools;
+        assert layout.muteLabel == null && layout.muteInput == null && layout.muteTools == null && layout.muteRow == null;
+        assert QQChatLayout.mutedBounds(2342, 297, 2342, 2506, 2506, 2639, 2490, 3.5f);
+        assert !QQChatLayout.mutedBounds(2342, 297, 2342, 2506, 2506, 2639, 2410, 3.5f);
+        assert !QQChatLayout.mutedBounds(2342, 297, 2342, 2506, 2550, 2639, 2490, 3.5f);
     }
 
     private static void checkQQHeader() {
@@ -227,6 +402,13 @@ public final class CompatibilityTest {
         assert QQChatLayout.sendHitWidth(100, 2.7f) == 100;
         // Use QQ's measured strip, including its own padding, even with a reply.
         assert QQChatLayout.dockHeight(227, 227, 153, 29, 3.5f) == 351;
+        assert QQChatLayout.noticeGap(288, 472, 288, 184, 3.5f) == 184;
+        assert QQChatLayout.noticeGap(324, 288, 324, 182, 3.5f) == 0;
+        assert QQChatLayout.noticeGap(288, 288, 288, 182, 3.5f) == 0;
+        assert QQChatLayout.noticeGap(288, 472, 288, 0, 3.5f) == -1;
+        assert QQChatLayout.noticeGap(288, 904, 288, 616, 3.5f) == -1;
+        assert QQChatLayout.noticeGap(288, 904, 288, 184, 3.5f) == -1;
+        assert QQChatLayout.noticeGap(324, 288, 425, 182, 3.5f) == -1;
         assert QQChatLayout.dockHeight(227, 227, 124, 0, 3.5f) == 351;
         assert QQChatLayout.dockRadius(238, 2.7f, 97, -1) == 26 * 2.7f;
         assert QQChatLayout.dockRadius(238, 2.7f, 97, 22) == 75;
@@ -329,6 +511,8 @@ public final class CompatibilityTest {
     }
 
     public static void main(String[] args) throws Exception {
+        checkSelectors();
+        checkJournal();
         checkQQChat();
         checkQQDock();
         checkQQHeader();

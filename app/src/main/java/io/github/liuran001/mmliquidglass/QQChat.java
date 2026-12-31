@@ -23,6 +23,7 @@ final class QQChat implements View.OnAttachStateChangeListener, ViewTreeObserver
     private static final int WATCHER = 0x7f5a000b;
     private static final int TOUCH = 0x7f5a000d;
     private static Class<?> touchClass;
+    private static int nextPage;
     private static final WeakHashMap<View, Boolean> windows = new WeakHashMap<>();
 
     private static final QQChatLayout.Tree<View> TREE = new QQChatLayout.Tree<View>() {
@@ -33,6 +34,7 @@ final class QQChat implements View.OnAttachStateChangeListener, ViewTreeObserver
             catch (Resources.NotFoundException ignored) { return ""; }
         }
         public boolean visible(View v) { return v.getVisibility() == View.VISIBLE; }
+        public int scrollX(View v) { return v.getScrollX(); }
         public boolean alignedEnd(View v) {
             if (!(v.getLayoutParams() instanceof RelativeLayout.LayoutParams)) return false;
             RelativeLayout.LayoutParams params = (RelativeLayout.LayoutParams) v.getLayoutParams();
@@ -74,6 +76,7 @@ final class QQChat implements View.OnAttachStateChangeListener, ViewTreeObserver
     private QQChatViewport viewport;
     private QQDock dock;
     private QQChatShadows shadows;
+    private final int[] position = new int[2];
 
     private void observeButtons() {
         try {
@@ -136,14 +139,22 @@ final class QQChat implements View.OnAttachStateChangeListener, ViewTreeObserver
     private View findChat() {
         if (root != null && root.isAttachedToWindow() && root.isShown()) return root;
         View input = inputId == 0 ? null : decor.findViewById(inputId);
-        if (input == null && inputId != 0) return null;
         if (input != null && input.isShown() && QQChatLayout.EDIT.equals(TREE.type(input))) {
             for (View v = input; v.getParent() instanceof View; v = (View) v.getParent()) {
-                if (QQChatLayout.ROOT.equals(TREE.type(v))) return v;
+                if (QQChatLayout.ROOT.equals(TREE.type(v)) && v.isShown()) return v;
             }
         }
-        View candidate = HostSettings.find(decor, QQChatLayout.ROOT);
-        return candidate != null && candidate.isShown() ? candidate : null;
+        return visibleChat(decor);
+    }
+
+    private static View visibleChat(View view) {
+        if (view.getVisibility() != View.VISIBLE) return null;
+        if (QQChatLayout.ROOT.equals(TREE.type(view))) return view;
+        for (int i = 0; i < TREE.count(view); i++) {
+            View match = visibleChat(TREE.child(view, i));
+            if (match != null) return match;
+        }
+        return null;
     }
 
     @Override public boolean onPreDraw() {
@@ -166,33 +177,49 @@ final class QQChat implements View.OnAttachStateChangeListener, ViewTreeObserver
                 if (root != current) {
                     restore();
                     root = current;
-                    if (root != null) HostDiagnostics.record(root, DiagnosticEvent.QQ_CHAT_FOUND);
+                    if (root != null) {
+                        views.page = "页面#" + ++nextPage + " ";
+                        HostDiagnostics.record(root, DiagnosticEvent.QQ_CHAT_FOUND, views.page);
+                    }
                 }
                 if (root != null) bind();
             }
             if (!surfaces.isEmpty()) {
-                if (viewport != null) viewport.update(views);
+                views.updateMessageScroll();
+                int notice = chrome.noticeGap(views);
+                boolean extended = viewport != null && viewport.update(views, Math.max(0, notice));
+                if (!extended && notice > 0) notice = -1;
                 // QQ's own night mode can differ from Android's theme.
-                int ink = ((EditText) views.editor).getCurrentTextColor();
+                View inkSource = views.editor != null ? views.editor
+                        : views.muteLabel != null ? views.muteLabel : views.back;
+                int ink = inkSource instanceof TextView ? ((TextView) inkSource).getCurrentTextColor() : 0;
                 boolean dark = Color.alpha(ink) == 0 ? GlassDialog.night(decor.getContext())
                         : Color.luminance(ink) > .5f;
-                chrome.update(views, dark);
+                chrome.update(views, dark, notice);
                 for (Surface surface : surfaces) surface.update(dark);
-                dock.update(dark);
-                if (Build.VERSION.SDK_INT >= 31 && shadows != null) shadows.update(dock.radius());
+                if (dock != null) dock.update(dark);
+                if (Build.VERSION.SDK_INT >= 31 && shadows != null) shadows.update(dock == null ? 0 : dock.radius());
             }
         } catch (RuntimeException | LinkageError e) {
             dispose();
-            HostDiagnostics.record(decor, DiagnosticEvent.QQ_CHAT_LAYOUT);
+            HostDiagnostics.record(decor, DiagnosticEvent.QQ_CHAT_LAYOUT, views.page + "预绘制 " + DiagnosticEvent.error(e));
             LiquidGlassModule.logErr("QQ chat layout skipped", e);
         }
         return true;
     }
 
     private boolean holdFrame() {
-        View row = views.row;
-        if (row == null || !row.isAttachedToWindow()) return false;
-        boolean hidden = !row.isShown() || !views.messages.isShown() || !views.editor.isShown();
+        View row = views.row != null ? views.row : views.title;
+        if (row == null || !row.isAttachedToWindow()) {
+            dirty = true;
+            return false;
+        }
+        boolean hidden = !row.isShown() || !views.messages.isShown()
+                || (views.editor != null && !views.editor.isShown())
+                || (views.muteLabel != null && !views.muteLabel.isShown());
+        // INVISIBLE -> VISIBLE can invalidate without requesting a layout.
+        if (views.muteRow != null && (views.muteRow.isShown() || views.muteTools.isShown()
+                || !views.muteInput.isShown())) dirty = true;
         if (!dirty && !animating && !pendingHide && !hidden) return false;
         // isShown() can still be true for a disappearing child. hasStarted()
         // is false until Android computes the first animation transformation.
@@ -221,10 +248,12 @@ final class QQChat implements View.OnAttachStateChangeListener, ViewTreeObserver
     }
 
     static ViewGroup controls(QQChatLayout<View> views) {
-        for (View v = views.row; v.getParent() instanceof ViewGroup;) {
+        View anchor = views.row != null ? views.row : views.title;
+        for (View v = anchor; v.getParent() instanceof ViewGroup;) {
             v = (View) v.getParent();
             if (QQChatLayout.ROOT.equals(v.getClass().getName())) break;
-            if (v.getHeight() > views.row.getHeight() && contains(v, views.title)
+            if (views.row == null && !v.getClass().getName().contains(".thirdLevel.")) continue;
+            if (v.getHeight() > anchor.getHeight() && contains(v, views.title)
                     && contains(v, views.tools) && !contains(v, views.messages)
                     && (views.title != null || views.tools != null
                     || v.getClass().getName().contains(".thirdLevel."))) {
@@ -244,33 +273,75 @@ final class QQChat implements View.OnAttachStateChangeListener, ViewTreeObserver
 
     private void bind() {
         View row = views.row, editor = views.editor, title = views.title, tools = views.tools;
+        View label = views.muteLabel, input = views.muteInput;
         View list = views.messages, wallpaper = views.wallpaper, send = views.send;
-        if (!views.locate(root) || !(views.messages instanceof ViewGroup)
-                || !(views.editor instanceof EditText) || views.row.getWidth() <= 0) {
-            restore();
-            if (views.editor != null && views.row.getWidth() > 0) HostDiagnostics.record(root, DiagnosticEvent.QQ_CHAT_LAYOUT);
-            return;
-        }
+        boolean located = views.locate(root);
+        String summary = views.page + views.summary();
+        HostDiagnostics.record(root, DiagnosticEvent.QQ_LAYOUT, summary + " " + QQChatMode.status());
         if (views.fullscreen) {
             if (!surfaces.isEmpty()) restore();
             return;
         }
-        if (!(views.back instanceof TextView)) views.title = null;
+        if (!(views.back instanceof TextView) || !(views.title instanceof ViewGroup)) views.title = null;
+        boolean hasDock = located && views.row.getWidth() > 0 && (views.muteLabel != null
+                ? validMutedPanel() : views.editor instanceof EditText && views.send != null);
+        if (!(views.messages instanceof ViewGroup) || (!hasDock && !views.canStyleTitle())) {
+            HostDiagnostics.record(root, DiagnosticEvent.QQ_CHAT_LAYOUT, summary);
+            restore();
+            return;
+        }
+        if (!hasDock) {
+            views.row = views.editor = views.tools = views.send = null;
+            views.muteLabel = views.muteInput = views.muteTools = views.muteRow = null;
+        }
         if (!surfaces.isEmpty() && row == views.row && editor == views.editor && title == views.title
+                && label == views.muteLabel && input == views.muteInput
                 && tools == views.tools && list == views.messages && wallpaper == views.wallpaper
                 && send == views.send) return;
         restore();
         ViewGroup controls = controls(views);
-        if (controls == null || (views.tools != null && !(views.tools instanceof ViewGroup))) return;
+        if (controls == null || (views.tools != null && !(views.tools instanceof ViewGroup))) {
+            HostDiagnostics.record(root, DiagnosticEvent.QQ_CHAT_LAYOUT, views.page + (controls == null
+                    ? "缺少共同控制层" : HostDiagnostics.type("工具栏", ViewGroup.class, views.tools)));
+            return;
+        }
         if (Build.VERSION.SDK_INT >= 31 && controls.isHardwareAccelerated()) shadows = new QQChatShadows(controls);
         if (views.title != null) {
             chrome.rememberTitle(views.title);
             surfaces.add(new Surface(views.title, new QQChatGlass(views, shadows)));
         }
-        // Render once below both sibling branches, in the shared controls
-        // container. The input, panel and their hit targets stay with QQ.
+        if (hasDock) bindDock(controls);
+        viewport = QQChatViewport.bind((ViewGroup) views.messages, views.page);
+        observeButtons();
+        DiagnosticEvent event = !hasDock ? DiagnosticEvent.QQ_TITLE_ONLY
+                : views.muteLabel != null ? DiagnosticEvent.QQ_MUTED
+                : views.title == null ? DiagnosticEvent.CHAT_BOUND : DiagnosticEvent.QQ_CHAT_BOUND;
+        HostDiagnostics.record(root, event, views.page + "消息扩展=" + (viewport != null)
+                + (hasDock ? "" : " " + views.summary()));
+        LiquidGlassModule.log(4, "QQ AIO bound: title=" + (views.title != null) + " tools="
+                + (views.tools != null) + " wallpaper=" + (views.wallpaper != null));
+    }
+
+    private boolean validMutedPanel() {
+        View panel = views.row, input = views.muteInput, tools = views.muteTools;
+        if (!(views.muteLabel instanceof TextView) || panel.getWidth() != input.getWidth()
+                || panel.getWidth() != tools.getWidth() || panel.getLeft() != input.getLeft()
+                || panel.getLeft() != tools.getLeft() || views.muteLabel.getHeight() <= 0) return false;
+        panel.getLocationInWindow(position);
+        int top = position[1];
+        views.muteLabel.getLocationInWindow(position);
+        int center = position[1] + views.muteLabel.getHeight() / 2;
+        input.getLocationInWindow(position);
+        int start = position[1];
+        tools.getLocationInWindow(position);
+        return QQChatLayout.mutedBounds(top, panel.getHeight(), start, start + input.getHeight(),
+                position[1], position[1] + tools.getHeight(), center, panel.getResources().getDisplayMetrics().density);
+    }
+
+    private void bindDock(ViewGroup controls) {
         dock = new QQDock(controls, views, shadows);
         surfaces.add(new Surface(controls, dock));
+        if (views.muteLabel != null) return;
         clearBackground(views.editor);
         clearBackground(views.row);
         if (views.tools != null) clearBackground(views.tools);
@@ -282,11 +353,6 @@ final class QQChat implements View.OnAttachStateChangeListener, ViewTreeObserver
                 clearBackground(container);
             }
         }
-        viewport = QQChatViewport.bind((ViewGroup) views.messages);
-        observeButtons();
-        HostDiagnostics.record(views.row, views.title == null ? DiagnosticEvent.CHAT_BOUND : DiagnosticEvent.QQ_CHAT_BOUND);
-        LiquidGlassModule.log(4, "QQ AIO bound: title=" + (views.title != null) + " tools="
-                + (views.tools != null) + " wallpaper=" + (views.wallpaper != null));
     }
 
     private void clearBackground(View view) {

@@ -58,6 +58,7 @@ final class ScrollEdge {
     private final Shader[] ramps = new Shader[3];
     private int width, height, previousY, previousChild, statusHeight;
     private boolean dirty = true, failed, lastDark;
+    boolean sampledHorizontalScroll;
     final int pad;
 
     ScrollEdge(View bar, View wallpaper, ViewGroup messages, float dp) {
@@ -152,8 +153,11 @@ final class ScrollEdge {
         if (target != null) target.getOverlay().add(status);
     }
 
-    boolean changed() {
+    boolean changed() { return changed(false); }
+
+    boolean changed(boolean messageScrollChanged) {
         if (failed) return false;
+        dirty |= messageScrollChanged;
         bar.getLocationInWindow(origin);
         int yInset = Math.min(pad, Math.max(0, localHost == null ? origin[1] : bar.getTop()));
         int x = localHost == null ? origin[0] : bar.getLeft();
@@ -230,6 +234,7 @@ final class ScrollEdge {
         int w = width + 2*pad, h = height + 2*pad;
         raw.setPosition(0,0,w,h);
         RecordingCanvas c = raw.beginRecording(w,h);
+        sampledHorizontalScroll = false;
         try {
             if (localHost == null) c.drawColor(dark ? 0xff111111 : 0xffededed);
             c.translate(pad,pad);
@@ -276,7 +281,9 @@ final class ScrollEdge {
 
         if (y >= height + pad || y + source.getHeight() <= -pad) return;
         int save = c.save();
-        c.translate(pos[0]-origin[0],y);
+        int scrollX = localHost != null && source != wallpaper ? source.getScrollX() : 0;
+        if (scrollX != 0 && y < height && y + source.getHeight() > -statusHeight) sampledHorizontalScroll = true;
+        c.translate(QQChatLayout.messageX(pos[0], origin[0], scrollX), y);
         source.draw(c);
         c.restoreToCount(save);
     }

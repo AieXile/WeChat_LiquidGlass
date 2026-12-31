@@ -39,7 +39,10 @@ public class SettingsActivity extends Activity {
         if (service == null) recordFrameworkFailure("打开模块 5 秒后仍未连接框架");
     };
     private final SharedPreferences.OnSharedPreferenceChangeListener reportsChanged =
-            (prefs, key) -> updateReports();
+            (prefs, key) -> {
+                if (key == null || key.equals("manual") || key.endsWith("failure")
+                        || key.equals("frameworkFailure") || key.endsWith("build")) updateReports();
+            };
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
@@ -228,7 +231,7 @@ public class SettingsActivity extends Activity {
         add(diagnostics, text("适配诊断", 18, INK, true), 0);
         failure = text("", 14, MUTED, false);
         add(diagnostics, failure, 6);
-        add(diagnostics, text("检测到异常时自动记录。仅保存在本机，不含聊天内容，复制后可自行反馈。", 13, MUTED, false), 4);
+        add(diagnostics, text("请先复现问题，再收集信息。若没有回调记录，可从微信「设置 → 聊天」或 QQ「主页底部导航栏设置」复制适配诊断。记录留在本机，不含聊天内容。", 13, MUTED, false), 4);
         LinearLayout actions = horizontal();
         collect = action("收集信息");
         viewReport = action("查看记录");
@@ -300,7 +303,8 @@ public class SettingsActivity extends Activity {
     private void showReport() {
         String errors = Diagnostics.failures(this);
         String manual = Diagnostics.prefs(this).getString("manual", "");
-        String report = (errors.isEmpty() ? "" : "自动记录\n" + errors + "\n\n") + manual;
+        String report = (errors.isEmpty() ? "" : "自动记录\n" + errors + "\n\n")
+                + (manual.isEmpty() ? "" : "手动报告（采集时的构建与状态）\n" + manual);
         GlassDialog dialog = new GlassDialog(this, dark, "适配信息");
         TextView contents = text(report.trim(), 14, INK, false);
         contents.setLineSpacing(dp(3), 1);

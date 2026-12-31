@@ -30,6 +30,7 @@ final class WeChatCards extends Drawable implements View.OnAttachStateChangeList
         int row = WeChatLayout.id(view, "m7k");
         if (row == 0 || view.findViewById(row) == null || view.getWidth() == 0) return;
         new WeChatCards((ListView) view, profile, row);
+        HostDiagnostics.record(view, profile ? DiagnosticEvent.WX_PROFILE : DiagnosticEvent.WX_DISCOVER);
     }
 
     private WeChatCards(ListView list, boolean profile, int row) {

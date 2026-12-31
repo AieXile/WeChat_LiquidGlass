@@ -86,6 +86,8 @@ final class WeChatSettings implements ViewTreeObserver.OnGlobalLayoutListener, V
             group.setOrientation(LinearLayout.VERTICAL);
             if (chat) {
                 add(group, title, sample, HostSettings.CHAT, GlassConfig.FLOATING_CHAT, GlassConfig.floatingChat);
+                add(group, title, sample, HostDiagnostics.OPTION, null, false);
+                HostDiagnostics.record(list, DiagnosticEvent.WX_CHAT_OPTION);
             } else {
                 add(group, title, sample, HostSettings.TABS, GlassConfig.FLOATING_TABS, GlassConfig.floatingTabs);
                 add(group, title, sample, HostSettings.COLOR, null, false);
@@ -157,6 +159,14 @@ final class WeChatSettings implements ViewTreeObserver.OnGlobalLayoutListener, V
             value.setTextColor(source.getTextColors());
             value.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
             row.addView(value);
+            if (HostDiagnostics.OPTION.equals(label)) {
+                value.setText("查看  ›");
+                row.setContentDescription(label);
+                row.setFocusable(true);
+                row.setOnClickListener(HostDiagnostics::show);
+                group.addView(row, -1, -2);
+                return;
+            }
             Runnable refresh = () -> {
                 String summary = TabTint.label(GlassConfig.tabColor) + "  ›";
                 value.setText(summary);
