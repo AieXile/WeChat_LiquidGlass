@@ -18,6 +18,7 @@ jobs:
     outputs:
       apk: ${{ steps.verify.outputs.apk }}
       sha256: ${{ steps.verify.outputs.sha256 }}
+      prerelease: ${{ steps.publish.outputs.prerelease }}
     steps:
       - name: Validate version tag
         shell: bash
@@ -48,7 +49,7 @@ jobs:
       - name: Run compatibility tests and build release
         run: |
           src=app/src/main/java/io/github/liuran001/mmliquidglass
-          javac -d build/test-compat "$src/MemberResolver.java" "$src/TabGeometry.java" "$src/TabTint.java" "$src/DiagnosticEvent.java" "$src/DiagnosticJournal.java" "$src/ReleaseVersion.java" "$src/ComposerMorph.java" "$src/WeChatPreferences.java" "$src/ChatHeaderGeometry.java" "$src/ChatViewportGeometry.java" "$src/QQChatLayout.java" "$src/SwipeGeometry.java" app/src/test/java/io/github/liuran001/mmliquidglass/CompatibilityTest.java
+          javac -d build/test-compat "$src/MemberResolver.java" "$src/TabGeometry.java" "$src/TabTint.java" "$src/DiagnosticEvent.java" "$src/DiagnosticJournal.java" "$src/LayoutTrace.java" "$src/ReleaseVersion.java" "$src/ComposerMorph.java" "$src/WeChatPreferences.java" "$src/ChatHeaderGeometry.java" "$src/ChatViewportGeometry.java" "$src/QQChatLayout.java" "$src/SwipeGeometry.java" app/src/test/java/io/github/liuran001/mmliquidglass/CompatibilityTest.java
           java -ea -cp build/test-compat io.github.liuran001.mmliquidglass.CompatibilityTest
           bash ./gradlew --no-daemon :app:assembleRelease :app:lintRelease \
             -PreleaseVersion="$VERSION" -PreleaseCode="$CODE"
@@ -91,17 +92,26 @@ jobs:
           echo "sha256=$(cut -d ' ' -f 1 "$APK.sha256")" >> "$GITHUB_OUTPUT"
 
       - name: Publish GitHub Release
+        id: publish
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           notes="release-notes/$GITHUB_REF_NAME.md"
           args=(--generate-notes)
+          title="LiquidGlass $GITHUB_REF_NAME"
           if [[ -f "$notes" ]]; then args=(--notes-file "$notes"); fi
+          preview="release-notes/$GITHUB_REF_NAME.prerelease.md"
+          if [[ -f "$preview" ]]; then
+            args=(--prerelease --notes-file "$preview")
+            title+=" 测试版"
+            echo "prerelease=true" >> "$GITHUB_OUTPUT"
+          fi
           gh release create "$GITHUB_REF_NAME" "$APK" "$APK.sha256" \
-            --verify-tag --title "LiquidGlass $GITHUB_REF_NAME" "${args[@]}"
+            --verify-tag --title "$title" "${args[@]}"
 
   telegram:
     needs: release
+    if: needs.release.outputs.prerelease != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:

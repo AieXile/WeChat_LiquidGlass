@@ -98,6 +98,14 @@ LiquidGlass 是一款 Android LSPosed 模块，为 QQ 和微信添加悬浮玻�
 
 ## 常见问题
 
+**微信分身怎么启用？**
+
+模块识别的微信包名和主进程名都是 `com.tencent.mm`。如果系统分身使用独立用户空间，请在 LSPosed 中切换到分身所在用户，确认该空间已安装并启用 LiquidGlass，勾选该空间的微信，再完全退出并重开分身。若管理器没有列出分身，或分身改了包名，仅勾选主空间的微信无法覆盖它。
+
+**怎么隐藏或恢复桌面图标？（开发版）**
+
+先确认能从 LSPosed 的 LiquidGlass 模块设置打开模块主页，再点「隐藏桌面图标」。恢复时从同一入口打开主页，点「恢复桌面图标」。如果管理器无法打开，可在已授权的电脑上执行 `adb shell am start -n io.github.aiexile.liquidglass/io.github.liuran001.mmliquidglass.SettingsActivity` 打开主页。
+
 **怎么恢复原来的界面？**
 
 关闭对应开关，再重新进入页面。如果应用无法启动，在 LSPosed 里取消该应用的作用域或停用模块，然后重启应用，无需清除聊天数据。
@@ -111,6 +119,24 @@ LiquidGlass 是一款 Android LSPosed 模块，为 QQ 和微信添加悬浮玻�
 先复现，再打开 LiquidGlass → 适配诊断 → 收集信息 → 查看记录。若模块中没有回调记录，也可以在微信「设置 → 聊天」或 QQ「主页底部导航栏设置」中复制适配诊断。
 
 报告保存在本机，可复制或清空，包含系统、框架、作用域、应用版本、APK 指纹、控件尺寸与回调状态。模块不采集聊天内容、账号、截图或系统日志，也不会自动上传。分享前请检查报告，并附上操作步骤、系统主题和实际现象。
+
+开发版遇到输入栏异常时，请在出现问题的聊天页点一下输入框，打开并收起键盘，再立即收集。请保留末尾的控件结构（包括 `LG1` 后面的各行），在 Issue 中用代码块粘贴。微信输入栏、QQ 会话、设置匹配失败和底栏查找失败各保留最近一次结构，时间可能不同。请核对报告时间，区分旧记录与刚才的复现。
+
+<details>
+<summary>维护者如何从日志复查微信输入栏</summary>
+
+先核对版本号、构建号、base 和 split 指纹。依次查看 `RESUME`、`WX_CHAT_WATCH`、`WX_STRUCTURE`、`WX_FOOTER`、`CHAT_BOUND`、`WX_STATE`、`WX_DRAW`。若有 `WX_UNBOUND`、`WX_BLOCKED`、`CHAT_LAYOUT`，结合时间和后续恢复记录判断。绘制回调不能证明最终视觉效果。
+
+把完整诊断保存为 UTF-8 的 `report.txt`，在仓库根目录用 JDK 运行以下命令。工具直接调用模块的结构匹配逻辑，输出「原资源名→实际资源名@节点序号」。节点坐标相对于父控件，单位为像素。结构截断或缺行时需要补充完整样本。
+
+```sh
+javac -encoding UTF-8 -d build/replay app/src/main/java/io/github/liuran001/mmliquidglass/LayoutTrace.java tools/ReplayLayout.java
+java -cp build/replay io.github.liuran001.mmliquidglass.ReplayLayout report.txt
+```
+
+定位参考 [乐信的 chat_footer](https://github.com/lex0m/lexin/blob/7e6871a9bdb92eb7ccf1376007e069cbe8b95a2a/assets/anchors.json)。8.0.80 的上游记录对应 3220。用现有 8.0.71、72、74、76、77、78、79、80、81 布局样本替换资源名后，结构规则均能找回 11 个控件。该结果仅为静态验证，Play 3204 仍需单独核对。
+
+</details>
 
 **怎么更新？**
 

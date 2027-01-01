@@ -45,6 +45,7 @@ final class WeChatComposer extends Drawable {
     private static final String FOOTER_CLASS = "com.tencent.mm.pluginsdk.ui.chat.ChatFooter";
     private static final String CHATTING_SCROLL_CLASS = "com.tencent.mm.pluginsdk.ui.chat.ChattingScrollLayout";
     private static final WeakHashMap<View, WeakReference<ComposerWatcher>> WATCHED = new WeakHashMap<>();
+    private static final WeakHashMap<View, Boolean> WINDOWS = new WeakHashMap<>();
     private static final WeakHashMap<ViewGroup, WeChatComposer> ACTIVE_BY_FOOTER = new WeakHashMap<>();
     private static boolean touchHookInstalled;
 
@@ -68,6 +69,7 @@ final class WeChatComposer extends Drawable {
     private WeChatHeader header;
     private boolean checkHeader;
     private int diagnosticState = -1;
+    private boolean reportedDraw;
     private final ViewGroup chatContent;
     private final ViewGroup messageList;
     private final ChatViewport viewport;
@@ -260,12 +262,56 @@ final class WeChatComposer extends Drawable {
     public void setColorFilter(ColorFilter colorFilter) {
     }
 
+    // Unlike the row resource, this class is also the upstream chat_footer
+    // anchor. Its lifecycle lets split builds report even when qhl is absent.
+    static void installFooterProbe(ClassLoader loader) {
+        try {
+            Class<?> type = loader.loadClass(FOOTER_CLASS);
+            java.lang.reflect.Method attach = type.getDeclaredMethod("onAttachedToWindow");
+            if (!ViewGroup.class.isAssignableFrom(type) || attach.getReturnType() != void.class) return;
+            LiquidGlassModule.hookAfter(attach, chain -> {
+                ViewGroup footer = (ViewGroup) chain.getThisObject();
+                footer.post(() -> probe(footer));
+            });
+            HostDiagnostics.attachHook = true;
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
+            LiquidGlassModule.logErr("ChatFooter.onAttachedToWindow", e);
+        }
+    }
+
+    private static void probe(ViewGroup footer) {
+        if (!GlassConfig.floatingChat || !footer.isAttachedToWindow()) return;
+        try {
+            View root = footer.getRootView();
+            watch(root);
+            WeakReference<ComposerWatcher> ref = WATCHED.get(root);
+            ComposerWatcher watcher = ref == null ? null : ref.get();
+            LayoutTrace<View> trace = ViewTrace.read(footer, DiagnosticEvent.WX_TREE);
+            LayoutTrace.Roles roles = trace.roles();
+            ViewTrace.publish(footer, DiagnosticEvent.WX_TREE, trace);
+            HostDiagnostics.record(footer, DiagnosticEvent.WX_STRUCTURE,
+                    "qhl=" + (find(footer, "qhl") == null ? "缺失" : "存在") + " " + trace.mapping(roles));
+            if (watcher == null || watcher.composer != null) return;
+            if (roles == null) {
+                if (find(footer, "qhl") == null)
+                    HostDiagnostics.record(footer, DiagnosticEvent.CHAT_LAYOUT, "qhl 缺失，结构未唯一匹配");
+                return;
+            }
+            watcher.candidate = new WeakReference<>(footer);
+            watcher.candidateRow = new WeakReference<>(trace.view(roles.row));
+            watcher.failed = null;
+            root.requestLayout();
+        } catch (RuntimeException | LinkageError e) {
+            HostDiagnostics.error("微信输入栏结构", e);
+        }
+    }
+
     static void watch(View view) {
+        WINDOWS.put(view, Boolean.TRUE);
         if (GlassConfig.floatingChat && !WATCHED.containsKey(view)) {
             int identifier = view.getResources().getIdentifier("qhl", "id", HostApp.WECHAT.pkg);
             if (identifier == 0) {
-            HostDiagnostics.record(view, DiagnosticEvent.CHAT_ID);
-                return;
+                HostDiagnostics.record(view, DiagnosticEvent.CHAT_ID);
             }
             ViewTreeObserver viewTreeObserver = view.getViewTreeObserver();
             ComposerWatcher composerWatcher = new ComposerWatcher(view, identifier);
@@ -273,10 +319,20 @@ final class WeChatComposer extends Drawable {
             view.addOnAttachStateChangeListener(composerWatcher);
             viewTreeObserver.addOnGlobalLayoutListener(composerWatcher);
             viewTreeObserver.addOnPreDrawListener(composerWatcher);
+            HostDiagnostics.record(view, DiagnosticEvent.WX_CHAT_WATCH);
         }
     }
 
-    static void stopWatching() {
+    static void refreshWindows(boolean enabled) {
+        // Returning to an embedded chat need not resume its activity.
+        if (enabled) {
+            for (View decor : new ArrayList<>(WINDOWS.keySet())) {
+                if (decor == null || !decor.isAttachedToWindow()) continue;
+                watch(decor);
+                decor.requestLayout();
+            }
+            return;
+        }
         for (WeakReference<ComposerWatcher> ref : new ArrayList<>(WATCHED.values())) {
             ComposerWatcher watcher = ref.get();
             if (watcher != null) watcher.dispose();
@@ -288,6 +344,9 @@ final class WeChatComposer extends Drawable {
         private WeChatComposer composer;
         private final View decor;
         private final int rowId;
+        private WeakReference<ViewGroup> candidate;
+        private WeakReference<View> candidateRow;
+        private WeakReference<ViewGroup> failed;
 
         ComposerWatcher(View view, int i) {
             this.decor = view;
@@ -295,7 +354,10 @@ final class WeChatComposer extends Drawable {
         }
 
         @Override public void onViewAttachedToWindow(View view) {}
-        @Override public void onViewDetachedFromWindow(View view) { dispose(); }
+        @Override public void onViewDetachedFromWindow(View view) {
+            WINDOWS.remove(view);
+            dispose();
+        }
 
         void dispose() {
             WATCHED.remove(decor);
@@ -324,21 +386,54 @@ final class WeChatComposer extends Drawable {
                     this.composer = null;
                 }
             }
-            View viewFindViewById = this.decor.findViewById(this.rowId);
+            View viewFindViewById = rowId == 0 ? null : decor.findViewById(rowId);
             if ((viewFindViewById instanceof ViewGroup) && viewFindViewById.isShown()) {
                 for (ViewParent parent = viewFindViewById.getParent(); parent instanceof View; parent = parent.getParent()) {
                     if (parent.getClass().getName().equals(WeChatComposer.FOOTER_CLASS)) {
                         WeChatComposer weChatComposerBind = WeChatComposer.bind((ViewGroup) viewFindViewById, (ViewGroup) parent);
-                        this.composer = weChatComposerBind;
-                        HostDiagnostics.record(viewFindViewById, weChatComposerBind == null
-                                ? DiagnosticEvent.CHAT_LAYOUT : DiagnosticEvent.CHAT_BOUND);
                         if (weChatComposerBind != null) {
+                            this.composer = weChatComposerBind;
+                            candidate = null;
+                            HostDiagnostics.record(viewFindViewById, DiagnosticEvent.CHAT_BOUND, "资源名");
+                            if (!HostDiagnostics.attachHook) ViewTrace.capture((View) parent, DiagnosticEvent.WX_TREE);
                             weChatComposerBind.refresh();
                             return;
                         }
-                        return;
+                        ViewTrace.capture((View) parent, DiagnosticEvent.WX_TREE);
+                        if (failed != null && failed.get() == parent) return;
+                        candidate = new WeakReference<>((ViewGroup) parent);
+                        candidateRow = null;
+                        break;
                     }
                 }
+            }
+            ViewGroup footer = candidate == null ? null : candidate.get();
+            if (footer == null || !footer.isShown() || footer.getRootView() != decor) return;
+            View pending = candidateRow == null ? null : candidateRow.get();
+            if (pending != null && pending.isAttachedToWindow() && !pending.isShown()) return;
+            try {
+                failed = candidate;
+                candidate = null;
+                LayoutTrace<View> trace = ViewTrace.read(footer, DiagnosticEvent.WX_TREE);
+                LayoutTrace.Roles roles = trace.roles();
+                if (roles == null) {
+                    HostDiagnostics.record(footer, DiagnosticEvent.CHAT_LAYOUT, trace.mapping(null));
+                    return;
+                }
+                if (!trace.view(roles.row).isShown()) {
+                    candidate = failed;
+                    candidateRow = new WeakReference<>(trace.view(roles.row));
+                    failed = null;
+                    return;
+                }
+                composer = bindStructure(footer, trace, roles);
+                if (composer != null) failed = null;
+                HostDiagnostics.record(footer, composer == null ? DiagnosticEvent.CHAT_LAYOUT
+                        : DiagnosticEvent.CHAT_BOUND, trace.mapping(roles));
+                if (composer != null) composer.refresh();
+            } catch (RuntimeException | LinkageError e) {
+                candidate = null;
+                HostDiagnostics.error("微信输入栏结构绑定", e);
             }
         }
 
@@ -351,6 +446,16 @@ final class WeChatComposer extends Drawable {
             weChatComposer.onPreDrawFrame();
             return true;
         }
+    }
+
+    private static WeChatComposer bindStructure(ViewGroup footer, LayoutTrace<View> t, LayoutTrace.Roles r) {
+        if (!(t.view(r.row).getLayoutParams() instanceof LinearLayout.LayoutParams)
+                || !(t.view(r.toggle) instanceof ImageView) || !(t.view(r.emoji) instanceof ImageView)
+                || !(t.view(r.plus) instanceof ImageView) || !(t.view(r.panel) instanceof ViewGroup)) return null;
+        return new WeChatComposer((ViewGroup) t.view(r.row), t.view(r.field), t.view(r.surface),
+                (Button) t.view(r.voice), (ImageView) t.view(r.toggle), (ImageView) t.view(r.emoji),
+                (ImageView) t.view(r.plus), t.view(r.frame), t.view(r.backing), footer,
+                (ViewGroup) t.view(r.panel), (Button) t.view(r.send));
     }
 
     private static WeChatComposer bind(ViewGroup viewGroup, ViewGroup viewGroup2) {
@@ -389,7 +494,7 @@ final class WeChatComposer extends Drawable {
         if ((viewFind7 instanceof ViewGroup) && (viewFind8 instanceof ViewGroup)) {
             return new WeChatComposer(viewGroup, viewFind, viewFind2, (Button) viewFind3,
                     (ImageView) viewFind4, (ImageView) viewFind5, (ImageView) viewFind6,
-                    view, viewFind7, viewGroup2, (ViewGroup) viewFind8);
+                    view, viewFind7, viewGroup2, (ViewGroup) viewFind8, null);
         }
         return null;
     }
@@ -404,7 +509,7 @@ final class WeChatComposer extends Drawable {
 
     private WeChatComposer(ViewGroup row, View field, View fieldSurface, Button record,
                            ImageView toggle, ImageView emoji, ImageView add,
-                           View rowFrame, View backing, ViewGroup footer, ViewGroup panel) {
+                           View rowFrame, View backing, ViewGroup footer, ViewGroup panel, Button structuralSend) {
         this.row = row;
         this.field = field;
         this.fieldSurface = fieldSurface;
@@ -419,14 +524,14 @@ final class WeChatComposer extends Drawable {
 
         View sup = rowFrame.getParent() instanceof View ? (View) rowFrame.getParent() : null;
         this.rowSup = sup;
-        View bfp = find(footer, "bfp");
+        View bfp = structuralSend == null ? find(footer, "bfp") : null;
         this.footerContent = bfp != null ? bfp : (backing.getParent() instanceof View && backing.getParent() != footer ? (View) backing.getParent() : null);
 
-        View sendView = find(row, "bql");
+        View sendView = structuralSend == null ? find(row, "bql") : structuralSend;
         this.sendButton = sendView instanceof Button ? (Button) sendView : null;
-        this.expandBtn = find(row, "b0i");
-        this.micOverlay = find(fieldSurface, "mep");
-        this.micFade = find(fieldSurface, "l5t");
+        this.expandBtn = structuralSend == null ? find(row, "b0i") : null;
+        this.micOverlay = structuralSend == null ? find(fieldSurface, "mep") : null;
+        this.micFade = structuralSend == null ? find(fieldSurface, "l5t") : null;
         this.speechInput = WeChatLayout.unique(field, "com.tencent.mm.pluginsdk.ui.SpeechInputLayout");
         this.speechFade = WeChatLayout.speechFade(field, speechInput);
         this.speechGroup = speechFade != null ? (View) speechFade.getParent() : null;
@@ -532,9 +637,15 @@ final class WeChatComposer extends Drawable {
                         WeChatComposer composer = ACTIVE_BY_FOOTER.get(self);
                         if (composer != null) {
                             Object arg0 = chain.getArg(0);
-                            if (arg0 instanceof MotionEvent) {
-                                composer.onFooterDispatchTouch((MotionEvent) arg0);
-                            }
+                            if (arg0 instanceof MotionEvent) composer.onFooterDispatchTouch((MotionEvent) arg0);
+                        } else if (FOOTER_CLASS.equals(self.getClass().getName())
+                                && ((MotionEvent) chain.getArg(0)).getActionMasked() == MotionEvent.ACTION_DOWN) {
+                            ViewGroup footer = (ViewGroup) self;
+                            footer.post(() -> probe(footer));
+                            View row = find(footer, "qhl");
+                            HostDiagnostics.record(footer, DiagnosticEvent.WX_UNBOUND,
+                                    "qhl=" + (row == null ? "缺失" : row.isShown() ? "可见" : "隐藏")
+                                            + " 窗口监听=" + WATCHED.containsKey(footer.getRootView()));
                         }
                     });
             touchHookInstalled = HostDiagnostics.footerHook = true;
@@ -739,10 +850,13 @@ final class WeChatComposer extends Drawable {
         boolean fieldVisible = this.field.getVisibility() == View.VISIBLE;
         if (this.row.isShown()) {
             if (!this.toggle.isShown() || !this.emoji.isShown()) {
+                HostDiagnostics.record(row, DiagnosticEvent.WX_BLOCKED,
+                        "切换可见=" + toggle.isShown() + " 表情可见=" + emoji.isShown());
                 restore();
                 return;
             }
             if (!this.styled && recordVisible == fieldVisible) {
+                HostDiagnostics.record(row, DiagnosticEvent.WX_BLOCKED, "录音和文字可见性相同=" + fieldVisible);
                 return;
             }
             if (!this.styled) {
@@ -854,15 +968,24 @@ final class WeChatComposer extends Drawable {
         updateSurfaces();
         extendBackdrop();
         boolean recording = record.getVisibility() == View.VISIBLE;
+        android.view.WindowInsets insets = Build.VERSION.SDK_INT >= 30 ? row.getRootWindowInsets() : null;
+        boolean keyboard = Build.VERSION.SDK_INT >= 30 && insets != null
+                && insets.isVisible(android.view.WindowInsets.Type.ime());
         int state = (recording ? 1 : 0) | (hasVisiblePanelContent() ? 2 : 0)
                 | (header != null ? 4 : 0) | (isNight() ? 8 : 0)
-                | (sendButton != null && sendButton.isShown() ? 16 : 0);
+                | (sendButton != null && sendButton.isShown() ? 16 : 0)
+                | (keyboard ? 32 : 0) | (editor != null && editor.hasFocus() ? 64 : 0);
         if (state != diagnosticState) {
             diagnosticState = state;
+            int[] location = new int[2];
+            row.getLocationInWindow(location);
             HostDiagnostics.record(row, DiagnosticEvent.WX_STATE, "顶栏=" + (header != null)
                     + " 消息列表=" + (messageList != null) + " 扩展=" + (viewport != null)
                     + " 壁纸=" + (chatWallpaperHolder != null) + " 语音模式=" + recording
-                    + " 面板=" + ((state & 2) != 0) + " 发送可见=" + ((state & 16) != 0));
+                    + " 面板=" + ((state & 2) != 0) + " 发送可见=" + ((state & 16) != 0)
+                    + " 焦点=" + ((state & 64) != 0) + " 输入行Y=" + location[1]
+                    + " 窗口高=" + row.getRootView().getHeight()
+                    + " 键盘=" + (insets == null ? "未知" : keyboard ? "可见" : "隐藏"));
         }
         if (recording != (field.getVisibility() == View.VISIBLE) && recording != voiceMode) {
             setVoiceMode(recording);
@@ -1957,6 +2080,11 @@ final class WeChatComposer extends Drawable {
             glassRenderer.addControl(5, txExpandRect, txExpandRect.height() * .5f, litExpand, expandFx);
         }
         glassRenderer.drawComposer(canvas, rawBackdrop, backdropPad, morph, night);
+        if (!reportedDraw) {
+            reportedDraw = true;
+            HostDiagnostics.record(row, DiagnosticEvent.WX_DRAW, "硬件加速=" + canvas.isHardwareAccelerated()
+                    + " 背景采样=" + (rawBackdrop != null));
+        }
         drawVoiceWaves(canvas);
     }
 

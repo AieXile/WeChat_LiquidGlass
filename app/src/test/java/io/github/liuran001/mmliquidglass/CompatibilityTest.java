@@ -27,6 +27,24 @@ public final class CompatibilityTest {
     }
 
     private static void checkSelectors() throws Exception {
+        class Adapter {
+            private final java.util.List<Group> q = java.util.List.of(new Group());
+            private final java.util.List<Item> renamed = java.util.List.of(new Item());
+            private java.util.List<?> other;
+        }
+        Adapter adapter = new Adapter();
+        adapter.other = java.util.List.of(new Group());
+        assert MemberResolver.settingRows(adapter, Group.class) == adapter.q;
+        adapter.other = java.util.List.of();
+        assert MemberResolver.settingRows(adapter, Item.class) == adapter.renamed;
+        adapter.other = java.util.List.of(new Item(), new Group());
+        assert MemberResolver.settingRows(adapter, Item.class) == adapter.renamed;
+        adapter.other = java.util.List.of(new Item());
+        try {
+            MemberResolver.settingRows(adapter, Item.class);
+            throw new AssertionError("accepted ambiguous settings lists");
+        } catch (NoSuchFieldException expected) { }
+        assert MemberResolver.settingRows(adapter, String.class) == null;
         assert MemberResolver.simpleInputGetter(OldModel.class).getName().equals("n");
         assert MemberResolver.simpleInputGetter(NewModel.class).getName().equals("m");
         assert MemberResolver.rowGetter(OldModel.class, Item.class).getName().equals("I");
@@ -43,6 +61,36 @@ public final class CompatibilityTest {
                 throw new AssertionError("accepted non-unique row getter");
             } catch (NoSuchMethodException expected) { }
         }
+    }
+
+    private static void checkTrace() {
+        LayoutTrace<Integer> trace = new LayoutTrace<>();
+        String line = "android.widget.LinearLayout", rel = "android.widget.RelativeLayout";
+        String button = "android.widget.Button";
+        String[] types = {"ChatFooter", line, LayoutTrace.PANEL, line, line, line, rel, LayoutTrace.IMAGE,
+                rel, rel, line, LayoutTrace.EDIT, button, rel, LayoutTrace.IMAGE, line, LayoutTrace.IMAGE, button};
+        int[] parents = {-1,0,1,1,3,4,5,6,5,8,9,10,8,5,13,5,15,15};
+        for (int i = 0; i < types.length; i++)
+            trace.add(i, parents[i], types[i], "renamed" + i, 0, 0, 100, 45, 0);
+        LayoutTrace.Roles r = trace.roles();
+        assert r != null && r.row == 5 && r.frame == 4 && r.field == 9 && r.surface == 10;
+        assert r.toggle == 7 && r.emoji == 14 && r.plus == 16 && r.send == 17 && r.voice == 12;
+        assert trace.mapping(r).contains("qhl→renamed5@5");
+        trace.add(18, 13, LayoutTrace.IMAGE, "bad\nvalue", 0, 0, 1, 1, 8);
+        assert trace.roles() == null;
+        assert !trace.report(440).contains("bad");
+        for (int i = 0; i < 140; i++)
+            trace.add(i, 0, "longClassName".repeat(7), "id", 0, 0, 1, 1, 0);
+        String tree = trace.report(440);
+        assert trace.nodes.size() == LayoutTrace.MAX_NODES && trace.limited && trace.roles() == null;
+        assert tree.contains("截断") && tree.length() > 1024 && tree.length() <= LayoutTrace.MAX_DETAIL;
+        assert !DiagnosticJournal.valid("RESUME\ton\t" + tree);
+        DiagnosticJournal journal = new DiagnosticJournal("", 0, 0);
+        journal.add(DiagnosticEvent.WX_TREE, "on", tree);
+        journal = new DiagnosticJournal(journal.history(), journal.pending(), 0);
+        assert journal.pending() == 1 && journal.report().equals("on");
+        journal.drain(row -> row.endsWith(tree));
+        assert journal.pending() == 0;
     }
 
     private static void checkJournal() {
@@ -212,6 +260,13 @@ public final class CompatibilityTest {
         layout.messages = list;
         assert layout.menu == menu && layout.back == back && layout.title == title;
         assert layout.tools == tools && layout.wallpaper == wallpaper;
+        assert !layout.toolsChanged();
+        tools.visible = false;
+        assert layout.toolsChanged();
+        assert layout.locate(root) && layout.tools == null && !layout.toolsChanged();
+        tools.visible = true;
+        assert layout.toolsChanged();
+        assert layout.locate(root) && layout.tools == tools && !layout.toolsChanged();
         assert layout.blurLayers.size() == 2 && layout.blurLayers.contains(upper) && layout.blurLayers.contains(lower);
         assert !layout.compactRow && layout.noticeBlur == null;
         Node noticeBlur = new Node(QQChatLayout.NOTICE_BLUR);
@@ -512,6 +567,7 @@ public final class CompatibilityTest {
 
     public static void main(String[] args) throws Exception {
         checkSelectors();
+        checkTrace();
         checkJournal();
         checkQQChat();
         checkQQDock();

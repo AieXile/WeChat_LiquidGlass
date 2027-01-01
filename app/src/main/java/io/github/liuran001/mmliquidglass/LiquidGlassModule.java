@@ -156,7 +156,7 @@ public class LiquidGlassModule extends XposedModule {
                 } catch (RuntimeException e) {
                     logErr("settings page unavailable", e);
                 }
-                if (hostApp == HostApp.WECHAT && GlassConfig.floatingChat) {
+                if (hostApp == HostApp.WECHAT) {
                     WeChatComposer.watch(activity.getWindow().getDecorView());
                 } else if (hostApp == HostApp.QQ && (hostApp.launcherActivity.equals(name)
                         || "com.tencent.mobileqq.activity.ChatActivity".equals(name))) {
@@ -212,6 +212,7 @@ public class LiquidGlassModule extends XposedModule {
         TabBarBridge.install(hostAppForPackage, packageLoadedParam.getDefaultClassLoader());
         if (hostAppForPackage == HostApp.WECHAT) {
             WeChatComposer.installTouchHook();
+            WeChatComposer.installFooterProbe(packageLoadedParam.getDefaultClassLoader());
             WeChatMenus.install();
         } else if (hostAppForPackage == HostApp.QQ) {
             QQChatMode.install(this, packageLoadedParam.getDefaultClassLoader());

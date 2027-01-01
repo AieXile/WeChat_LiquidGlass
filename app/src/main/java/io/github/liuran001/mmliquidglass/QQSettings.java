@@ -5,7 +5,6 @@ import android.view.ViewGroup;
 import android.widget.CompoundButton;
 import java.lang.reflect.Array;
 import java.lang.reflect.Constructor;
-import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.List;
 
@@ -27,11 +26,8 @@ final class QQSettings {
         Class<?> label = loader.loadClass(PREFIX + "x$b$d");
         Class<?> toggle = loader.loadClass(PREFIX + "x$c$f");
         Class<?> group = loader.loadClass(PREFIX + "Group");
-        Field source = type.getDeclaredField("q");
-        if (source.getType() != List.class) return false;
-        source.setAccessible(true);
-        List<?> models = (List<?>) source.get(adapter);
-        if (models == null || models.isEmpty()) return false;
+        List<?> models = MemberResolver.settingRows(adapter, row);
+        if (models == null) return false;
         // The getters moved from I/M to J/N. Their exact return types are
         // the same two contracts as the model constructor's parameters.
         Class<?> leftType = loader.loadClass(PREFIX + "x$b");

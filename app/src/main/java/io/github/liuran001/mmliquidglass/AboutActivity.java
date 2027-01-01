@@ -28,18 +28,9 @@ public final class AboutActivity extends SettingsActivity {
         info(project, "项目维护", "AieXile");
         info(project, "原作", "liuran001");
         divider(project);
-        add(project, text("项目地址", 14, MUTED, false), 14);
-        TextView link = action("github.com/AieXile/" + PROJECT);
-        link.setTextSize(14);
-        link.setTextIsSelectable(true);
-        link.setOnClickListener(v -> {
-            try {
-                startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(URL)));
-            } catch (android.content.ActivityNotFoundException e) {
-                Toast.makeText(this, "没有可用的浏览器，请长按复制地址", Toast.LENGTH_SHORT).show();
-            }
-        });
-        add(project, link, 0);
+        projectLink(project, "项目地址", URL);
+        projectLink(project, "Telegram 发布频道", "https://t.me/wechat_liquidglass");
+        projectLink(project, "Telegram 交流群", "https://t.me/WeChat_Liquidglassgroup");
         LinearLayout device = card();
         add(device, text("运行环境", 17, BLUE, true), 0);
         String model = Build.MODEL;
@@ -50,6 +41,21 @@ public final class AboutActivity extends SettingsActivity {
         info(device, "系统版本", "Android " + Build.VERSION.RELEASE + " · API " + Build.VERSION.SDK_INT);
         info(device, "系统构建", Build.DISPLAY);
         version = info(device, "框架版本", "");
+    }
+
+    private void projectLink(LinearLayout parent, String label, String url) {
+        add(parent, text(label, 14, MUTED, false), 14);
+        TextView link = action(url.replaceFirst("^https://", ""));
+        link.setTextSize(14);
+        link.setTextIsSelectable(true);
+        link.setOnClickListener(v -> {
+            try {
+                startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
+            } catch (android.content.ActivityNotFoundException e) {
+                Toast.makeText(this, "没有可用的应用，请长按复制地址", Toast.LENGTH_SHORT).show();
+            }
+        });
+        add(parent, link, 0);
     }
 
     private TextView info(LinearLayout parent, String name, String value) {

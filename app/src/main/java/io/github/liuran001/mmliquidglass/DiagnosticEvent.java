@@ -13,6 +13,15 @@ enum DiagnosticEvent {
     QQ_NOTICE_DRAW("QQ 通知绘制", "已绘制通知区消息背景"),
     QQ_PREVIEW("预览", "底栏预览已挂载"),
     WX_FOOTER("微信输入", "输入栏定位"),
+    WX_STRUCTURE("输入栏映射", "输入栏候选"),
+    WX_DRAW("微信输入绘制", "输入栏已绘制"),
+    WX_BLOCKED("微信输入跳过", "暂时保留原生输入栏"),
+    WX_TREE("微信输入结构", "ChatFooter"),
+    QQ_TREE("QQ 会话结构", "会话控件"),
+    SETTINGS_TREE("设置结构", "设置控件"),
+    TABS_TREE("底栏结构", "底栏查找失败"),
+    WX_CHAT_WATCH("聊天窗口", "已监听微信窗口布局"),
+    WX_UNBOUND("微信输入触摸", "触摸时输入栏尚未绑定"),
     WX_STATE("微信聊天", "聊天页状态"),
     WX_PROFILE("我", "卡片已挂载"),
     WX_DISCOVER("发现", "卡片已挂载"),
@@ -38,7 +47,7 @@ enum DiagnosticEvent {
     QQ_TITLE_SWIPE("顶栏消息左滑", "顶栏取样"),
     QQ_TOOLS_DRAW("工具栏绘制", "已绘制 QQ 快捷工具栏"),
     QQ_CHAT_LAYOUT("聊天栏", "QQ 聊天控件不匹配，保留原生界面", true),
-    CHAT_ID("聊天栏", "缺少 qhl 资源", true),
+    CHAT_ID("聊天栏", "缺少 qhl 资源，等待结构匹配"),
     CHAT_LAYOUT("聊天栏", "ChatFooter 子控件不匹配", true),
     SETTINGS("设置", "已添加底栏选项"),
     SETTINGS_ERROR("设置", "设置行适配失败", true),
@@ -47,6 +56,10 @@ enum DiagnosticEvent {
 
     final String area, label;
     final boolean failure;
+
+    boolean tree() {
+        return this == WX_TREE || this == QQ_TREE || this == SETTINGS_TREE || this == TABS_TREE;
+    }
 
     static String append(String history, String line) {
         // Retain a bounded sequence of transitions, including failures followed by recovery.

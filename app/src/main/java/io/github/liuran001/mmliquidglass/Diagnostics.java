@@ -29,7 +29,8 @@ final class Diagnostics {
     static String line(DiagnosticEvent event, android.os.Bundle data) {
         String time = data.getString("time", "");
         if (!time.matches("[0-9 :\\-]{19}")) time = now();
-        String detail = DiagnosticJournal.detail(data.getString("detail", ""));
+        String raw = data.getString("detail", "");
+        String detail = event.tree() ? DiagnosticJournal.clean(raw) : DiagnosticJournal.detail(raw);
         String result = time + " " + data.getString("sequence") + " " + event.name() + " " + event.label;
         if (event == DiagnosticEvent.ATTACHED || event == DiagnosticEvent.MISSING) {
             result += data.getBoolean("exact") ? "，类名匹配" : "，结构候选 " + data.getInt("matches");
@@ -109,7 +110,7 @@ final class Diagnostics {
                 .append("\n").append(now()).append("\n").append(framework);
         SharedPreferences prefs = prefs(context);
         Set<String> areas = new LinkedHashSet<>();
-        for (DiagnosticEvent event : DiagnosticEvent.values()) areas.add(event.area);
+        for (DiagnosticEvent event : DiagnosticEvent.values()) if (!event.tree()) areas.add(event.area);
         for (HostApp app : new HostApp[]{HostApp.WECHAT, HostApp.QQ}) {
             text.append("\n\n");
             String current;
@@ -137,8 +138,20 @@ final class Diagnostics {
             }
             String history = (String) snapshot.get(app.pkg + "history");
             if (history != null && !history.isEmpty()) text.append("\n最近事件（按发生时间查看）\n").append(history);
+            text.append(trees(snapshot, app.pkg));
         }
         return text.toString();
+    }
+
+    static String trees(java.util.Map<String, ?> snapshot, String prefix) {
+        StringBuilder result = new StringBuilder();
+        for (DiagnosticEvent event : DiagnosticEvent.values()) {
+            if (!event.tree()) continue;
+            Object value = snapshot.get(prefix + event.area);
+            if (value instanceof String) result.append("\n\n").append(event.area).append(" · ")
+                    .append(((String) value).replace('|', '\n'));
+        }
+        return result.toString();
     }
 
     private static String hex(byte[] digest) {

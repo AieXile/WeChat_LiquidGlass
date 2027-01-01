@@ -39,7 +39,9 @@ public final class DiagnosticProvider extends ContentProvider {
                 editor.remove(app.pkg + "failure");
                 editor.putString(app.pkg + "build", build);
             }
-            editor.putString(app.pkg + "history", DiagnosticEvent.append(history, result));
+            if (event.tree()) {
+                if (!same) editor.remove(app.pkg + "history");
+            } else editor.putString(app.pkg + "history", DiagnosticEvent.append(history, result));
             editor.putString(app.pkg + "state", state);
             editor.putString(app.pkg + event.area, result);
             if (event.failure) editor.putString(app.pkg + "failure", Diagnostics.version(info) + " · "

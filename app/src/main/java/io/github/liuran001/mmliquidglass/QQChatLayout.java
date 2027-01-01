@@ -162,11 +162,17 @@ final class QQChatLayout<V> {
     V messages, title, back, menu, row, editor, send, tools, wallpaper, effect, expand;
     V noticeBlur, noticeList;
     V muteLabel, muteInput, muteTools, muteRow;
-    private V toolParent;
+    private V toolParent, hiddenTools;
     boolean fullscreen, compactRow;
     int editors, lists, bars, titles, notices, hiddenBars;
     String page = "";
     private String mismatch;
+
+    // QQ can change visibility without dispatching a global layout.
+    boolean toolsChanged() {
+        return (tools != null && !tree.visible(tools))
+                || (hiddenBars == 1 && tree.visible(hiddenTools));
+    }
 
     String summary() {
         return "输入候选=" + editors + " 行=" + (row == null ? "未匹配" : muteLabel != null ? "禁言提示"
@@ -215,7 +221,7 @@ final class QQChatLayout<V> {
     boolean locate(V root) {
         messages = title = back = menu = row = editor = send = tools = wallpaper = plus = null;
         effect = expand = null;
-        muteLabel = muteInput = muteTools = muteRow = toolParent = null;
+        muteLabel = muteInput = muteTools = muteRow = toolParent = hiddenTools = null;
         fullscreen = compactRow = false;
         mismatch = null;
         editors = lists = bars = titles = notices = hiddenBars = 0;
@@ -322,6 +328,7 @@ final class QQChatLayout<V> {
         if (!tree.visible(v)) {
             if (TOOLS.equals(type)) {
                 hiddenBars++;
+                hiddenTools = v;
                 toolParent = parent;
             }
             return;

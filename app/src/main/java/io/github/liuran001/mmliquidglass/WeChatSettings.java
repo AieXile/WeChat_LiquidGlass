@@ -72,10 +72,13 @@ final class WeChatSettings implements ViewTreeObserver.OnGlobalLayoutListener, V
                 candidate = (LinearLayout) child;
             }
             if (ambiguous) {
+                ViewTrace.capture(list, DiagnosticEvent.SETTINGS_TREE);
                 HostDiagnostics.record(list, DiagnosticEvent.SETTINGS_ERROR);
                 dispose();
                 return;
             }
+            if (candidate == null && anchor == null && list.getChildCount() > 0)
+                ViewTrace.capture(list, DiagnosticEvent.SETTINGS_TREE);
             if (candidate == anchor && (anchor == null || panel.getParent() == anchor)) return;
             if (anchor != null) anchor.removeView(panel);
             anchor = panel = null;

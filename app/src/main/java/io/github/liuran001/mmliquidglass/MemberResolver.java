@@ -1,10 +1,31 @@
 package io.github.liuran001.mmliquidglass;
 
+import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
+import java.util.List;
 
 final class MemberResolver {
     private MemberResolver() {}
+
+    // QQ 9.2.0 lacks the field named q. Only accept a populated list of
+    // actual row models, never an arbitrary list of groups or listeners.
+    static List<?> settingRows(Object adapter, Class<?> row) throws ReflectiveOperationException {
+        List<?> match = null;
+        boolean ambiguous = false;
+        for (Field field : adapter.getClass().getDeclaredFields()) {
+            if (Modifier.isStatic(field.getModifiers()) || field.isSynthetic()
+                    || !List.class.isAssignableFrom(field.getType())) continue;
+            field.setAccessible(true);
+            List<?> values = (List<?>) field.get(adapter);
+            if (values == null || values.isEmpty() || !values.stream().allMatch(row::isInstance)) continue;
+            if ("q".equals(field.getName())) return values;
+            if (match != null && match != values) ambiguous = true;
+            match = values;
+        }
+        if (ambiguous) throw new NoSuchFieldException("ambiguous settings rows");
+        return match;
+    }
 
     static Method simpleInputGetter(Class<?> type) throws NoSuchMethodException {
         return uniqueGetter(type, boolean.class, false);

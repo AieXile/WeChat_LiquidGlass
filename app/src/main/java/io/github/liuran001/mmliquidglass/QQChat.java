@@ -180,6 +180,7 @@ final class QQChat implements View.OnAttachStateChangeListener, ViewTreeObserver
                     if (root != null) {
                         views.page = "页面#" + ++nextPage + " ";
                         HostDiagnostics.record(root, DiagnosticEvent.QQ_CHAT_FOUND, views.page);
+                        ViewTrace.capture(root, DiagnosticEvent.QQ_TREE);
                     }
                 }
                 if (root != null) bind();
@@ -218,6 +219,7 @@ final class QQChat implements View.OnAttachStateChangeListener, ViewTreeObserver
                 || (views.editor != null && !views.editor.isShown())
                 || (views.muteLabel != null && !views.muteLabel.isShown());
         // INVISIBLE -> VISIBLE can invalidate without requesting a layout.
+        if (views.toolsChanged()) dirty = true;
         if (views.muteRow != null && (views.muteRow.isShown() || views.muteTools.isShown()
                 || !views.muteInput.isShown())) dirty = true;
         if (!dirty && !animating && !pendingHide && !hidden) return false;

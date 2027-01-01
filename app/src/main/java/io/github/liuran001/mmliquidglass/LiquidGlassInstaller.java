@@ -178,8 +178,10 @@ final class LiquidGlassInstaller {
                     view.postDelayed(new LiquidGlassInstaller$$ExternalSyntheticLambda9(activity, view, i), 250L);
                     return;
                 }
-                if (view.isAttachedToWindow() && view.hasWindowFocus())
+                if (view.isAttachedToWindow() && view.hasWindowFocus()) {
                     HostDiagnostics.record(view, DiagnosticEvent.MISSING);
+                    ViewTrace.capture(view, DiagnosticEvent.TABS_TREE);
+                }
                 LiquidGlassModule.log(5, "tab bar not found after 40 attempts, giving up");
             }
         } catch (Throwable th) {

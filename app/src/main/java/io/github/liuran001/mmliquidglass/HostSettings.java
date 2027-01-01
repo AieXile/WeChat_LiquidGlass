@@ -37,9 +37,10 @@ final class HostSettings {
 
     private static void attach(Activity activity, View root, HostApp app, int attempt) {
         if (activity.isFinishing() || activity.isDestroyed() || !root.isAttachedToWindow()) return;
+        View list = null;
         try {
             boolean wx = app == HostApp.WECHAT;
-            View list = find(root, wx ? "com.tencent.mm.view.recyclerview.WxRecyclerView"
+            list = find(root, wx ? "com.tencent.mm.view.recyclerview.WxRecyclerView"
                     : "com.tencent.mobileqq.setting.widget.SettingOverScrollRecyclerView");
             if (list instanceof ViewGroup && ((ViewGroup) list).getChildCount() > 0) {
                 if (wx) {
@@ -54,9 +55,13 @@ final class HostSettings {
                 }
             }
             if (attempt < 5) root.postDelayed(() -> attach(activity, root, app, attempt + 1), 140);
-            else if (!wx) HostDiagnostics.record(root, DiagnosticEvent.SETTINGS_ERROR,
-                    list == null ? "未找到 SettingOverScrollRecyclerView" : "未匹配到唯一频道开关或适配器");
+            else {
+                ViewTrace.capture(list == null ? root : list, DiagnosticEvent.SETTINGS_TREE);
+                HostDiagnostics.record(root, DiagnosticEvent.SETTINGS_ERROR, list == null
+                        ? "未找到设置列表" : wx ? "未匹配到设置标题" : "未匹配到唯一频道开关或适配器");
+            }
         } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
+            ViewTrace.capture(list == null ? root : list, DiagnosticEvent.SETTINGS_TREE);
             LiquidGlassModule.logErr("native settings unavailable: " + app, e);
             HostDiagnostics.record(root, DiagnosticEvent.SETTINGS_ERROR, DiagnosticEvent.error(e));
         }
@@ -79,7 +84,7 @@ final class HostSettings {
         HostDiagnostics.record(null, DiagnosticEvent.OPTIONS, key + "=" + value);
         if (GlassConfig.FLOATING_CHAT.equals(key)) {
             if (LiquidGlassModule.app() == HostApp.QQ) QQChat.refresh(value);
-            else if (!value) WeChatComposer.stopWatching();
+            else WeChatComposer.refreshWindows(value);
         }
         LiquidGlassModule.log(4, "native settings " + key + "=" + value);
     }

@@ -3,8 +3,10 @@ package io.github.liuran001.mmliquidglass;
 import android.app.Activity;
 import android.content.ClipData;
 import android.content.ClipboardManager;
+import android.content.ComponentName;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
 import android.graphics.*;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
@@ -34,6 +36,7 @@ public class SettingsActivity extends Activity {
     LinearLayout body;
     TextView status, version, checkUpdate;
     private TextView release;
+    private TextView launcherAction;
     private TextView failure, collect, viewReport;
     private final Runnable checkConnection = () -> {
         if (service == null) recordFrameworkFailure("打开模块 5 秒后仍未连接框架");
@@ -86,6 +89,7 @@ public class SettingsActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
+        if (launcherAction != null) updateLauncherAction();
         active = new WeakReference<>(this);
         updateRelease(null, false);
         if (release != null) ReleaseCheck.check(this, false);
@@ -231,7 +235,7 @@ public class SettingsActivity extends Activity {
         add(diagnostics, text("适配诊断", 18, INK, true), 0);
         failure = text("", 14, MUTED, false);
         add(diagnostics, failure, 6);
-        add(diagnostics, text("请先复现问题，再收集信息。若没有回调记录，可从微信「设置 → 聊天」或 QQ「主页底部导航栏设置」复制适配诊断。记录留在本机，不含聊天内容。", 13, MUTED, false), 4);
+        add(diagnostics, text("请先复现问题。输入栏异常时，点一下输入框，打开并收起键盘，再收集信息。报告含控件结构和尺寸，不含聊天内容。若缺少记录，可从微信「设置 → 聊天」或 QQ「主页底部导航栏设置」复制适配诊断。", 13, MUTED, false), 4);
         LinearLayout actions = horizontal();
         collect = action("收集信息");
         viewReport = action("查看记录");
@@ -254,6 +258,10 @@ public class SettingsActivity extends Activity {
         add(diagnostics, actions, 14);
         collect.setOnClickListener(v -> collectReport());
         viewReport.setOnClickListener(v -> showReport());
+        LinearLayout launcher = card();
+        launcherAction = action("");
+        add(launcher, launcherAction, 0);
+        add(launcher, text("隐藏后可从 LSPosed 的模块设置重新打开 LiquidGlass。", 13, MUTED, false), 2);
         add(body, text("使用指南", 19, INK, true), 24);
         add(body, text("在 LSPosed 中启用模块，勾选需要的应用并重启该应用。开关在各自的设置页里。", 14, MUTED, false), 7);
         LinearLayout wx = card();
@@ -267,6 +275,36 @@ public class SettingsActivity extends Activity {
         divider(qq);
         route(qq, "聊天悬浮输入栏", "头像 → 设置 → 通用 → 主页底部导航栏设置", "单独控制返回键、菜单、输入框和下方工具栏的玻璃效果。");
         add(body, text("微信点「底栏图标和文字颜色」，QQ 点「底栏和发送键颜色」。可选预设色或输入 #RRGGBB，两个应用分别保存。", 13, MUTED, false), 16);
+    }
+
+    private void updateLauncherAction() {
+        ComponentName alias = new ComponentName(this, SettingsActivity.class.getPackage().getName() + ".Launcher");
+        boolean hidden = getPackageManager().getComponentEnabledSetting(alias)
+                == PackageManager.COMPONENT_ENABLED_STATE_DISABLED;
+        launcherAction.setText(hidden ? "恢复桌面图标" : "隐藏桌面图标");
+        launcherAction.setOnClickListener(v -> {
+            if (hidden) {
+                setLauncherHidden(alias, false);
+                return;
+            }
+            GlassDialog dialog = new GlassDialog(this, dark, "隐藏桌面图标？");
+            dialog.panel.addView(dialog.label("请先确认能从 LSPosed 的 LiquidGlass 模块设置打开本页。隐藏后可在这里恢复图标，模块功能不受影响。", 15, dialog.ink));
+            dialog.button("取消", false, null);
+            dialog.button("隐藏", true, () -> setLauncherHidden(alias, true));
+            dialog.show();
+        });
+    }
+
+    private void setLauncherHidden(ComponentName alias, boolean hidden) {
+        try {
+            getPackageManager().setComponentEnabledSetting(alias, hidden
+                    ? PackageManager.COMPONENT_ENABLED_STATE_DISABLED
+                    : PackageManager.COMPONENT_ENABLED_STATE_DEFAULT, PackageManager.DONT_KILL_APP);
+            updateLauncherAction();
+            Toast.makeText(this, "已更新，桌面可能需要稍后刷新", Toast.LENGTH_SHORT).show();
+        } catch (IllegalArgumentException | SecurityException e) {
+            Toast.makeText(this, "无法更改桌面图标", Toast.LENGTH_SHORT).show();
+        }
     }
 
     private void recordFrameworkFailure(String reason) {

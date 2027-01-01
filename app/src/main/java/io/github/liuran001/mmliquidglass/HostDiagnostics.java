@@ -35,7 +35,7 @@ final class HostDiagnostics {
     static volatile int hooks, candidates = -1;
     static volatile String framework = "未知";
     static volatile int menuHooks;
-    static volatile boolean footerHook;
+    static volatile boolean footerHook, attachHook;
 
     private HostDiagnostics() {}
 
@@ -62,7 +62,7 @@ final class HostDiagnostics {
             if (event == DiagnosticEvent.RESUME) {
                 detail = framework + " 模块=" + BuildConfig.VERSION_NAME + "/" + BuildConfig.VERSION_CODE
                         + (LiquidGlassModule.app() == HostApp.QQ ? " " + QQChatMode.status()
-                        : " 输入触摸Hook=" + footerHook + " 菜单Hook=" + menuHooks);
+                        : " 输入触摸Hook=" + footerHook + " 输入挂载Hook=" + attachHook + " 菜单Hook=" + menuHooks);
             }
             int theme = app.getResources().getConfiguration().uiMode & 48;
             String signature = event.name() + detail + "/" + theme + "/" + GlassConfig.tabColor
@@ -121,8 +121,11 @@ final class HostDiagnostics {
         try {
             load(app);
             if (event != null) {
-                journal.add(event, Diagnostics.state(data), Diagnostics.line(event, data));
-                local(app).edit().putString("build", build).putString("history", journal.history())
+                String line = Diagnostics.line(event, data);
+                journal.add(event, Diagnostics.state(data), line);
+                SharedPreferences.Editor editor = local(app).edit();
+                if (event.tree()) editor.putString(event.area, line);
+                editor.putString("build", build).putString("history", journal.history())
                         .putInt("pending", journal.pending()).putInt("dropped", journal.dropped()).apply();
             }
             if (event == null || nextRetry == Long.MAX_VALUE || SystemClock.elapsedRealtime() >= nextRetry) {
@@ -167,7 +170,7 @@ final class HostDiagnostics {
             if (!build.equals(Diagnostics.build(info))) return header + "\n构建已变更，请重新进入应用后复现。";
             String sync = journal.pending() == 0 ? "无待回传事件" : "待回传 " + journal.pending();
             if (journal.dropped() > 0) sync += " · 超出上限未回传 " + journal.dropped();
-            return header + "\n" + sync + "\n" + journal.report();
+            return header + "\n" + sync + "\n" + journal.report() + Diagnostics.trees(local(app).getAll(), "");
         } catch (android.content.pm.PackageManager.NameNotFoundException | RuntimeException | LinkageError e) {
             return "读取诊断失败 " + DiagnosticEvent.error(e);
         }

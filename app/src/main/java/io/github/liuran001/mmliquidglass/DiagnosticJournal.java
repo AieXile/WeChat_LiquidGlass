@@ -21,13 +21,14 @@ final class DiagnosticJournal {
     }
 
     static boolean valid(String row) {
-        if (row == null || row.length() > 1024) return false;
+        if (row == null || row.length() > LayoutTrace.MAX_DETAIL + 512) return false;
         String[] fields = row.split("\t", -1);
         if (fields.length != 3 || fields[1].isEmpty() || fields[2].isEmpty()
                 || !fields[1].equals(clean(fields[1])) || !fields[2].equals(clean(fields[2]))) return false;
         try {
-            DiagnosticEvent.valueOf(fields[0]);
-            return true;
+            DiagnosticEvent event = DiagnosticEvent.valueOf(fields[0]);
+            return row.length() <= 1024 || (event.tree() && fields[1].length() <= 200
+                    && fields[2].length() <= LayoutTrace.MAX_DETAIL + 256);
         } catch (IllegalArgumentException invalid) {
             return false;
         }
@@ -80,7 +81,10 @@ final class DiagnosticJournal {
     String report() {
         if (rows.isEmpty()) return "请先复现问题，再重新打开诊断。";
         StringBuilder text = new StringBuilder(rows.getLast().split("\t")[1]);
-        for (String row : rows) text.append('\n').append(row.split("\t")[2]);
+        for (String row : rows) {
+            String[] fields = row.split("\t");
+            if (!DiagnosticEvent.valueOf(fields[0]).tree()) text.append('\n').append(fields[2]);
+        }
         return text.toString();
     }
 }
