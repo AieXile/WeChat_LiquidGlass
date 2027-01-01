@@ -15,6 +15,9 @@ jobs:
   release:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    outputs:
+      apk: ${{ steps.verify.outputs.apk }}
+      sha256: ${{ steps.verify.outputs.sha256 }}
     steps:
       - name: Validate version tag
         shell: bash
@@ -65,6 +68,7 @@ jobs:
             --out "$APK" app/build/outputs/apk/release/app-release-unsigned.apk
 
       - name: Verify release APK
+        id: verify
         shell: bash
         run: |
           set -euo pipefail
@@ -83,6 +87,8 @@ jobs:
             unzip -p "$APK" "$entry" | cmp - "app/src/main/resources/$entry"
           done
           sha256sum "$APK" > "$APK.sha256"
+          echo "apk=$APK" >> "$GITHUB_OUTPUT"
+          echo "sha256=$(cut -d ' ' -f 1 "$APK.sha256")" >> "$GITHUB_OUTPUT"
 
       - name: Publish GitHub Release
         env:
@@ -93,3 +99,61 @@ jobs:
           if [[ -f "$notes" ]]; then args=(--notes-file "$notes"); fi
           gh release create "$GITHUB_REF_NAME" "$APK" "$APK.sha256" \
             --verify-tag --title "LiquidGlass $GITHUB_REF_NAME" "${args[@]}"
+
+  telegram:
+    needs: release
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    env:
+      APK: ${{ needs.release.outputs.apk }}
+    steps:
+      - name: Fetch published release and verify signed APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          SHA256: ${{ needs.release.outputs.sha256 }}
+        run: |
+          gh release view "$GITHUB_REF_NAME" --json name,body,url > release.json
+          gh release download "$GITHUB_REF_NAME" --pattern "$APK"
+          printf '%s  %s\n' "$SHA256" "$APK" | sha256sum --check
+
+      - name: Send APK to Telegram
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          node --input-type=module <<'NODE'
+          import { readFileSync } from 'node:fs';
+          const { APK, TELEGRAM_BOT_TOKEN: token, TELEGRAM_CHAT_ID: chat } = process.env;
+          if (!token || !chat) {
+            console.log('::warning::Telegram skipped. Set TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID in Actions secrets.');
+            process.exit(0);
+          }
+
+          const { name, body, url } = JSON.parse(readFileSync('release.json', 'utf8'));
+          const notes = (body || '').trim().replace(/^#{1,6}\s+/gm, '');
+          const room = 1024 - name.length - url.length - 4;
+          const summary = notes.length > room
+            ? notes.slice(0, room - 1).replace(/[\uD800-\uDBFF]$/, '').trimEnd() + '…'
+            : notes;
+          const form = new FormData();
+          form.set('chat_id', chat.trim());
+          form.set('caption', [name, summary, url].filter(Boolean).join('\n\n'));
+          form.set('document', new Blob([readFileSync(APK)]), APK);
+
+          // The request URL contains the token. Never log raw errors or responses.
+          try {
+            const response = await fetch('https://api.telegram.org/bot' + token.trim() + '/sendDocument', {
+              method: 'POST', body: form, redirect: 'error', signal: AbortSignal.timeout(120000)
+            });
+            if (!response.ok || !(await response.json()).ok) {
+              console.error('::error::Telegram rejected the upload (HTTP ' + response.status + '). Check the bot token, chat ID and file permissions.');
+              process.exitCode = 1;
+            }
+          } catch {
+            console.error('::error::Telegram delivery unconfirmed. Check the group before retrying this job.');
+            process.exitCode = 1;
+          }
+          NODE
