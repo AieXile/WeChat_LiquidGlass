@@ -1,0 +1,7 @@
+{
+  "name": "liquidglass-telegram",
+  "private": true,
+  "dependencies": {
+    "marked": "18.0.5"
+  }
+}

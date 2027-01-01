@@ -109,6 +109,11 @@ jobs:
     env:
       APK: ${{ needs.release.outputs.apk }}
     steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/telegram
+
       - name: Fetch published release and verify signed APK
         env:
           GH_TOKEN: ${{ github.token }}
@@ -118,6 +123,12 @@ jobs:
           gh release view "$GITHUB_REF_NAME" --json name,body,url > release.json
           gh release download "$GITHUB_REF_NAME" --pattern "$APK"
           printf '%s  %s\n' "$SHA256" "$APK" | sha256sum --check
+
+      - name: Render Markdown release notes
+        run: |
+          npm ci --prefix .github/telegram --ignore-scripts --no-audit --no-fund
+          node --test .github/telegram/caption.test.mjs
+          node .github/telegram/caption.mjs > caption.json
 
       - name: Send APK to Telegram
         env:
@@ -132,23 +143,11 @@ jobs:
             process.exit(0);
           }
 
-          const { name, body, url } = JSON.parse(readFileSync('release.json', 'utf8'));
-          const notes = (body || '').replace(/\r\n?/g, '\n').replace(/^#{1,6}[ \t]+/gm, '').trim();
-          const header = name + '\n\n';
-          const footer = url + '\n\n#WeChat_LiquidGlass';
-          const room = 1024 - header.length - footer.length - 2;
-          const summary = notes.length > room
-            ? notes.slice(0, room - 1).replace(/[\uD800-\uDBFF]$/, '').trimEnd() + '…'
-            : notes;
+          const { caption, caption_entities } = JSON.parse(readFileSync('caption.json', 'utf8'));
           const form = new FormData();
           form.set('chat_id', chat.trim());
-          form.set('caption', header + (summary ? summary + '\n\n' : '') + footer);
-          if (summary) {
-            // Telegram entity offsets and JS string lengths both count UTF-16 code units.
-            form.set('caption_entities', JSON.stringify([
-              { type: 'expandable_blockquote', offset: header.length, length: summary.length }
-            ]));
-          }
+          form.set('caption', caption);
+          if (caption_entities.length) form.set('caption_entities', JSON.stringify(caption_entities));
           form.set('document', new Blob([readFileSync(APK)]), APK);
 
           // The request URL contains the token. Never log raw errors or responses.
