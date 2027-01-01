@@ -133,14 +133,22 @@ jobs:
           }
 
           const { name, body, url } = JSON.parse(readFileSync('release.json', 'utf8'));
-          const notes = (body || '').trim().replace(/^#{1,6}\s+/gm, '');
-          const room = 1024 - name.length - url.length - 4;
+          const notes = (body || '').replace(/\r\n?/g, '\n').replace(/^#{1,6}[ \t]+/gm, '').trim();
+          const header = name + '\n\n';
+          const footer = url + '\n\n#WeChat_LiquidGlass';
+          const room = 1024 - header.length - footer.length - 2;
           const summary = notes.length > room
             ? notes.slice(0, room - 1).replace(/[\uD800-\uDBFF]$/, '').trimEnd() + '…'
             : notes;
           const form = new FormData();
           form.set('chat_id', chat.trim());
-          form.set('caption', [name, summary, url].filter(Boolean).join('\n\n'));
+          form.set('caption', header + (summary ? summary + '\n\n' : '') + footer);
+          if (summary) {
+            // Telegram entity offsets and JS string lengths both count UTF-16 code units.
+            form.set('caption_entities', JSON.stringify([
+              { type: 'expandable_blockquote', offset: header.length, length: summary.length }
+            ]));
+          }
           form.set('document', new Blob([readFileSync(APK)]), APK);
 
           // The request URL contains the token. Never log raw errors or responses.
