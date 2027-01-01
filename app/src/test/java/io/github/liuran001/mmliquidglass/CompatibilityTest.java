@@ -234,6 +234,10 @@ public final class CompatibilityTest {
         Node tools = new Node(QQChatLayout.TOOLS);
         Node wallpaper = new Node("wallpaper", compact);
         Node upper = new Node(QQChatLayout.BLUR), lower = new Node(QQChatLayout.BLUR);
+        assert !layout.locate(new Node(QQChatLayout.ROOT, new Node("android.widget.FrameLayout")));
+        assert !layout.hasChatContent();
+        assert !layout.locate(new Node(QQChatLayout.ROOT, list));
+        assert layout.hasChatContent();
         Node root = new Node(QQChatLayout.ROOT, wallpaper, upper, title, list, lower, normal, tools);
         assert layout.locate(root) && layout.row == normal && layout.editor == field && layout.send == send;
         layout.updateMessageScroll();

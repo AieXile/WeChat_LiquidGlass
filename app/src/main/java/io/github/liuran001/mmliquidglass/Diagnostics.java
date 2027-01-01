@@ -118,6 +118,12 @@ final class Diagnostics {
                 PackageInfo info = context.getPackageManager().getPackageInfo(app.pkg, 0);
                 current = build(info);
                 text.append(describe(info));
+                CapabilityStore.Snapshot cap=CapabilityStore.snapshot(context,app.pkg);
+                text.append("\nCapability bridge: ").append(cap.status)
+                        .append(" | visibility=").append(cap.visibility)
+                        .append(" | tabs=").append(cap.tabs).append(" chat=").append(cap.chat)
+                        .append(" | config=").append(AppearanceStore.snapshot(context,app.pkg).initialized);
+
             } catch (PackageManager.NameNotFoundException | RuntimeException e) {
                 text.append(app.pkg).append(" 未安装或不可见");
                 continue;

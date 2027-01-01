@@ -2,7 +2,7 @@
 
 LiquidGlass 是一款 Android LSPosed 模块，为 QQ 和微信添加悬浮玻璃底栏、聊天顶栏和输入栏；微信还支持圆角分组卡片与会话左滑操作。首页和聊天页的效果可以分别开启。
 
-**[下载正式版 APK](https://github.com/AieXile/WeChat_LiquidGlass/releases/latest) · [LSPosed 模块仓库](https://github.com/Xposed-Modules-Repo/io.github.aiexile.liquidglass) · [版本记录](https://github.com/AieXile/WeChat_LiquidGlass/releases)**
+**[下载正式版 APK](https://github.com/AieXile/WeChat_LiquidGlass/releases/latest) · [LSPosed 模块仓库](https://github.com/Xposed-Modules-Repo/io.github.aiexile.liquidglass) · [版本记录](https://github.com/AieXile/WeChat_LiquidGlass/releases) · [Telegram 更新频道](https://t.me/wechat_liquidglass) · [Telegram 交流群](https://t.me/WeChat_Liquidglassgroup)**
 
 [效果预览](#效果预览) · [主要功能](#主要功能) · [安装与启用](#安装与启用) · [兼容性说明](#兼容性说明) · [常见问题](#常见问题)
 
@@ -41,6 +41,12 @@ LiquidGlass 是一款 Android LSPosed 模块，为 QQ 和微信添加悬浮玻�
 
 ## 主要功能
 
+### 模块管理
+
+- **主页**：查看框架和微信、QQ 实际适配状态，在识别到对应控件后直接管理开关及配色。
+- **设置**：收集适配信息，查看使用与配置指引，管理桌面图标和更新通知。
+- **关于**：检查和下载正式版本，查看更新日志或前往项目社区。
+
 ### QQ
 
 - **禁言群**也能使用悬浮顶栏和玻璃底栏。禁言提示和发言限制由 QQ 管理。折叠的群待办使用半透明背景，保留原有的点击和关闭操作。
@@ -58,7 +64,7 @@ LiquidGlass 是一款 Android LSPosed 模块，为 QQ 和微信添加悬浮玻�
 
 ### 自定义配色
 
-- **入口**：QQ 开启「首页悬浮底栏」或「聊天悬浮输入栏」后点「底栏和发送键颜色」；微信开启「首页悬浮底栏」后点「底栏图标和文字颜色」。
+- **入口**：模块主页识别到对应功能后，可直接调整配色。也可在对应应用内操作：QQ 开启「首页悬浮底栏」或「聊天悬浮输入栏」后点「底栏和发送键颜色」；微信开启「首页悬浮底栏」后点「底栏图标和文字颜色」。
 - **方式与规则**：支持预设色、RGB 调节或六位色码（如 `#1677FF`），选「跟随应用」可恢复原色。QQ 与微信分别保存，深色模式会自动提亮偏暗的颜色；角标和微信聊天栏不受影响。
 
 ## 玻璃效果来自哪里？
@@ -76,7 +82,7 @@ LiquidGlass 是一款 Android LSPosed 模块，为 QQ 和微信添加悬浮玻�
 1. 确认设备已安装支持 **libxposed API 102** 的 LSPosed 框架。模块最低支持 Android 8.0，完整的聊天栏折射与融合需要 Android 13 及以上并开启硬件加速。
 2. 从上方[发布页](https://github.com/AieXile/WeChat_LiquidGlass/releases/latest)下载并安装 APK，打开一次 LiquidGlass 查看框架状态。
 3. 在 LSPosed 中启用 LiquidGlass，作用域只勾选需要的应用，然后完全退出并重新打开 QQ 或微信。
-4. 在对应应用的设置里打开下表中的开关（当前入口按简体中文菜单适配）。
+4. 进入需要适配的首页或聊天页，返回 LiquidGlass 模块主页，识别到对应功能后即可直接管理开关及配色。原应用内的设置入口仍然保留（按简体中文菜单适配）。
 
 | 想改的功能 | 在哪里打开 | 开关名称 |
 | --- | --- | --- |
@@ -102,9 +108,9 @@ LiquidGlass 是一款 Android LSPosed 模块，为 QQ 和微信添加悬浮玻�
 
 模块识别的微信包名和主进程名都是 `com.tencent.mm`。如果系统分身使用独立用户空间，请在 LSPosed 中切换到分身所在用户，确认该空间已安装并启用 LiquidGlass，勾选该空间的微信，再完全退出并重开分身。若管理器没有列出分身，或分身改了包名，仅勾选主空间的微信无法覆盖它。
 
-**怎么隐藏或恢复桌面图标？（开发版）**
+**怎么隐藏或恢复桌面图标？**
 
-先确认能从 LSPosed 的 LiquidGlass 模块设置打开模块主页，再点「隐藏桌面图标」。恢复时从同一入口打开主页，点「恢复桌面图标」。如果管理器无法打开，可在已授权的电脑上执行 `adb shell am start -n io.github.aiexile.liquidglass/io.github.liuran001.mmliquidglass.SettingsActivity` 打开主页。
+先确认能从 LSPosed 的 LiquidGlass 模块设置打开模块主页，再到「设置 → 通用」关闭「显示桌面图标」。恢复时从同一入口打开模块，重新开启「显示桌面图标」。如果管理器无法打开，可在已授权的电脑上执行 `adb shell am start -n io.github.aiexile.liquidglass/io.github.liuran001.mmliquidglass.SettingsActivity` 打开主页。
 
 **怎么恢复原来的界面？**
 
@@ -112,15 +118,15 @@ LiquidGlass 是一款 Android LSPosed 模块，为 QQ 和微信添加悬浮玻�
 
 **没有开关，或者更新应用后效果失常？**
 
-先确认 LSPosed 作用域包含目标应用、应用语言为简体中文，再完全退出并重新打开应用。不同渠道的同版本安装包可能存在差异，详见[兼容性说明](#兼容性说明)。
+先确认 LSPosed 作用域包含目标应用、应用语言为简体中文，再完全退出并重新打开应用。进入相应首页或聊天页后返回模块主页；未实际识别到控件的功能不会显示开关。不同渠道的同版本安装包可能存在差异，详见[兼容性说明](#兼容性说明)。
 
 **怎么反馈问题？**
 
-先复现，再打开 LiquidGlass → 适配诊断 → 收集信息 → 查看记录。若模块中没有回调记录，也可以在微信「设置 → 聊天」或 QQ「主页底部导航栏设置」中复制适配诊断。
+先复现，再打开 LiquidGlass → 设置 → 适配诊断 → 收集信息 → 查看记录。若模块中没有回调记录，也可以在微信「设置 → 聊天」或 QQ「主页底部导航栏设置」中复制适配诊断。
 
 报告保存在本机，可复制或清空，包含系统、框架、作用域、应用版本、APK 指纹、控件尺寸与回调状态。模块不采集聊天内容、账号、截图或系统日志，也不会自动上传。分享前请检查报告，并附上操作步骤、系统主题和实际现象。
 
-开发版遇到输入栏异常时，请在出现问题的聊天页点一下输入框，打开并收起键盘，再立即收集。请保留末尾的控件结构（包括 `LG1` 后面的各行），在 Issue 中用代码块粘贴。微信输入栏、QQ 会话、设置匹配失败和底栏查找失败各保留最近一次结构，时间可能不同。请核对报告时间，区分旧记录与刚才的复现。
+遇到输入栏异常时，请在出现问题的聊天页点一下输入框，打开并收起键盘，再立即收集。请保留末尾的控件结构（包括 `LG1` 后面的各行），在 Issue 中用代码块粘贴。微信输入栏、QQ 会话、设置匹配失败和底栏查找失败各保留最近一次结构，时间可能不同。请核对报告时间，区分旧记录与刚才的复现。
 
 <details>
 <summary>维护者如何从日志复查微信输入栏</summary>
@@ -140,10 +146,12 @@ java -cp build/replay io.github.liuran001.mmliquidglass.ReplayLayout report.txt
 
 **怎么更新？**
 
-模块首页每 6 小时至多自动向 GitHub 查询一次正式版，也可在「关于项目」右上角手动检查，更新需要自行下载安装。从旧包名迁移时，请按上方迁移说明重新启用新版。
+打开模块时每 6 小时至多自动向 GitHub 查询一次正式版，也可在「关于 → 版本更新」中手动检查。发现新版本后，主页显示提示卡片；授权更新通知后，每个版本仅提醒一次。支持跳过版本、暂停和断点续传。下载与安装仍需主动确认；安装包会校验大小、可用的 SHA-256、包名、版本与签名，损坏时限次重试。安装成功后会清理过时更新文件，系统限制后台处理时在下次打开模块时补做清理。从旧包名迁移时，请按上方迁移说明重新启用新版。
 
 ## 源码与许可
 
 使用 JDK 21、Android SDK Platform 37.2 和 Build Tools 36.0.0。在项目根目录运行 `./gradlew :app:assembleDebug`（Windows 使用 `.\gradlew.bat :app:assembleDebug`）。
 
 工程从 `LiquidGlass-v0.2.3-backdrop.11.apk` 恢复。原模块采用 [MIT 许可](LICENSE)，Liquify 和 AndroidLiquidGlass 采用 Apache-2.0 许可。
+
+模块管理界面使用 [Costben/coui17](https://github.com/Costben/coui17/tree/60675c85154f746339fb281b2bcb095e1770c537) 的 COUI17 组件（基于 [COUI](https://github.com/suqi8/COUI) 与 [Miuix](https://github.com/compose-miuix-ui/miuix)），导航使用 Miuix Nav 0.9.5-rc06，感谢相关开源项目贡献者。适用的 Apache-2.0 许可、NOTICE 与 Material Symbols 图标署名随 APK 一并提供；COUI17 所含 MPL-2.0 部分源码及许可见其上游仓库。

@@ -39,6 +39,15 @@ final class ReleaseCheck {
         }
     }
 
+    static String latestTag(Context context) {
+        String tag = cache(context).getString("tag", "");
+        return ReleaseVersion.valid(tag) ? tag : null;
+    }
+
+    static String notes(Context context) { return cache(context).getString("notes", ""); }
+    static long lastSuccess(Context context) { return cache(context).getLong("success", 0); }
+    static String lastError(Context context) { return cache(context).getString("error", null); }
+
     static void check(Context context, boolean manual) {
         Context app = context.getApplicationContext();
         if (checking) {
@@ -61,9 +70,14 @@ final class ReleaseCheck {
                 error = "未能连接 GitHub，请检查网络后重试。";
             }
             String result = error;
+            SharedPreferences.Editor outcome=cache(app).edit();
+            if(result==null) outcome.remove("error"); else outcome.putString("error",result);
+            outcome.apply();
             MAIN.post(() -> {
                 checking = false;
+                ReleaseNotifications.reconcile(app, result == null);
                 SettingsActivity.updateRelease(result, manualPending);
+                ReleaseDownloads.INSTANCE.refresh(app);
             });
         });
     }
@@ -94,7 +108,25 @@ final class ReleaseCheck {
                 String tag = json.optString("tag_name");
                 if (json.optBoolean("draft") || json.optBoolean("prerelease") || !ReleaseVersion.valid(tag))
                     return "无法识别 GitHub 正式版标签。";
-                cache(app).edit().putString("tag", tag).apply();
+                String notes = json.optString("body", "");
+                if (notes.length() > 24000) notes = notes.substring(0, 24000);
+                org.json.JSONArray assets = json.optJSONArray("assets");
+                JSONObject selected = null;
+                int eligible = 0;
+                if (assets != null) for (int i = 0; i < assets.length(); i++) {
+                    JSONObject asset = assets.optJSONObject(i);
+                    if (asset == null || !AssetRules.valid(tag, asset.optString("name"),
+                            asset.optString("browser_download_url"), asset.optLong("size"),
+                            asset.optLong("id"), asset.isNull("digest") ? "" : asset.optString("digest"))
+                            || !"uploaded".equals(asset.optString("state"))) continue;
+                    eligible++;
+                    selected = asset;
+                }
+                SharedPreferences.Editor editor = cache(app).edit();
+                if (eligible == 1) editor.putString("apk_asset", selected.toString());
+                else editor.remove("apk_asset");
+                editor.putString("tag", tag).putString("notes", notes)
+                        .putLong("success", System.currentTimeMillis()).apply();
                 return null;
             }
         } finally {

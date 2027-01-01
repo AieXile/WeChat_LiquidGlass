@@ -1,0 +1,4 @@
+LiquidGlass uses miuix-nav and miuix-squircle 0.9.5-rc06 from compose-miuix-ui contributors.
+Copyright 2026, compose-miuix-ui contributors.
+https://github.com/compose-miuix-ui/miuix
+SPDX-License-Identifier: Apache-2.0

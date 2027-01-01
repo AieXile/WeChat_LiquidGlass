@@ -150,6 +150,8 @@ public class LiquidGlassModule extends XposedModule {
                 Activity activity = (Activity) arg;
                 String name = arg.getClass().getName();
                 GlassConfig.load(activity);
+                GlassConfig.onResume(activity);
+                HostDiagnostics.resumeCapabilities(activity);
                 HostDiagnostics.record(activity.getWindow().getDecorView(), DiagnosticEvent.RESUME);
                 try {
                     HostSettings.onResume(activity, hostApp);

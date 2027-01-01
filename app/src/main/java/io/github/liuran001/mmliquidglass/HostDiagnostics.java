@@ -4,7 +4,6 @@ import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.SharedPreferences;
-import android.net.Uri;
 import android.os.Bundle;
 import android.os.SystemClock;
 import android.view.View;
@@ -21,7 +20,6 @@ import java.util.concurrent.Executors;
 final class HostDiagnostics {
     static final String OPTION = "LiquidGlass 适配诊断";
     private static final Executor WORKER = Executors.newSingleThreadExecutor();
-    private static final Uri URI = Uri.parse("content://" + BuildConfig.APPLICATION_ID + ".diagnostics");
     private static final Map<String, String> last = new HashMap<>();
     private static final String CACHE = "liquidglass_diagnostics_v2";
     private static final String SESSION = UUID.randomUUID().toString().substring(0, 8);
@@ -36,6 +34,102 @@ final class HostDiagnostics {
     static volatile String framework = "未知";
     static volatile int menuHooks;
     static volatile boolean footerHook, attachHook;
+
+    // A disabled probe may recognize once and detach. Keep only in-process genuine
+    // selector bits, then retry delivery separately from the potentially long journal.
+    // No stored historical values, host preferences or scope can set a bit.
+    private static final java.util.concurrent.ScheduledExecutorService CAPABILITY_WORKER=
+            Executors.newSingleThreadScheduledExecutor();
+    private static int capabilityMask,capabilityRetries;
+    private static boolean capabilityBusy, reconnectPending;
+    private static long capabilityNext, capabilityLastAttempt;
+    private static String capabilityHostBuild;
+    private static volatile String capabilityStatus=CapabilityGate.Report.NONE.name();
+    static volatile String appearanceStatus="NONE";
+
+    static synchronized void observeCapability(View view,int feature){
+        if(view==null||feature<0||feature>CapabilityStore.CHAT)return;
+        Context app=view.getContext().getApplicationContext();
+        if(app==null)return;
+        int updated=capabilityMask|(1<<feature);
+        boolean changed=updated!=capabilityMask;
+        capabilityMask=updated;
+        if(changed)capabilityRetries=0;
+        queueCapability(app,changed);
+    }
+    // A successful lifecycle hook sends a zero-mask hello if no real control matched.
+    // A hello is never treated as a feature observation. A later resume resends actual
+    // previously detected bits even if the probe stopped after its first successful match.
+    static synchronized void resumeCapabilities(Context context){
+        Context app=context.getApplicationContext();
+        if(app==null)return;
+        capabilityRetries=0;
+        queueCapability(app,SystemClock.elapsedRealtime()-capabilityLastAttempt>=2000);
+    }
+    static synchronized void onBridgeConnected(Context app) {
+        capabilityRetries = 0;
+        if (capabilityBusy) reconnectPending = true;
+        else queueCapability(app, true);
+        WORKER.execute(() -> store(app, null, null));
+    }
+
+    private static synchronized void queueCapability(Context app,boolean force){
+        if(!AppearanceProtocol.host(app.getPackageName())||capabilityBusy)return;
+        if(!force&&SystemClock.elapsedRealtime()<capabilityNext)return;
+        capabilityBusy=true;
+        capabilityLastAttempt=SystemClock.elapsedRealtime();
+        final int sent=capabilityMask;
+        CAPABILITY_WORKER.execute(()->sendCapability(app,sent));
+    }
+    private static void sendCapability(Context app,int sent){
+        CapabilityGate.Report status=CapabilityGate.Report.UNAVAILABLE;
+        try{
+            // Captured once in this injected process, independent of framework APK aliases.
+            if(capabilityHostBuild==null||capabilityHostBuild.isEmpty())
+                capabilityHostBuild=CapabilityStore.hostIdentity(app,app.getPackageName());
+            if(capabilityHostBuild.isEmpty())status=CapabilityGate.Report.HOST_MISMATCH;
+            else {
+                Bundle data=new Bundle();
+                data.putInt("mask",sent);
+                data.putString("host",capabilityHostBuild);
+                data.putString("generation",CapabilityStore.generation());
+                Bundle ack=HostBridge.call(app,CapabilityStore.OBSERVE,null,data);
+                if(ack!=null){
+                    status=CapabilityGate.parseReport(ack.getString("status"));
+                    if(status==CapabilityGate.Report.NONE||
+                            (CapabilityGate.accepts(status)!=ack.getBoolean("stored")))status=CapabilityGate.Report.UNAVAILABLE;
+                }
+            }
+        }catch(RuntimeException|LinkageError ignored){}
+        if(!status.name().equals(capabilityStatus)){
+            capabilityStatus=status.name();
+            // Fixed enum and feature bitmask only, never a path, view or message.
+            android.util.Log.i("LiquidGlass","capability bridge="+status+" mask="+sent);
+        }
+        synchronized(HostDiagnostics.class){
+            capabilityBusy=false;
+            boolean ok=CapabilityGate.accepts(status);
+            // Keep repeated layout callbacks cheap; resuming after a transient denial
+            // or module installation can retry within two seconds.
+            capabilityNext=SystemClock.elapsedRealtime()+(ok?60000:2000);
+            if (reconnectPending || sent != capabilityMask) {
+                reconnectPending = false;
+                capabilityRetries = 0;
+                queueCapability(app, true);
+            }
+            else if(!ok&&status!=CapabilityGate.Report.MODULE_MISMATCH
+                    &&status!=CapabilityGate.Report.LEGACY&&capabilityRetries<2){
+                capabilityRetries++;
+                long delay=capabilityRetries==1?2200:8000;
+                CAPABILITY_WORKER.schedule(()->queueCapability(app,false),delay,
+                        java.util.concurrent.TimeUnit.MILLISECONDS);
+            }
+        }
+    }
+    private static synchronized String capabilityReport(){
+        return "Capability bridge: "+capabilityStatus+" | observed mask="+capabilityMask
+                +" | appearance bridge: "+appearanceStatus;
+    }
 
     private HostDiagnostics() {}
 
@@ -141,7 +235,7 @@ final class HostDiagnostics {
         metadata.putString("build", build);
         journal.drain(row -> {
             try {
-                Bundle ack = app.getContentResolver().call(URI, "record", row, metadata);
+                Bundle ack = HostBridge.call(app, "record", row, metadata);
                 return ack != null && ack.getBoolean("stored");
             } catch (RuntimeException denied) {
                 return false;
@@ -166,7 +260,7 @@ final class HostDiagnostics {
             load(app);
             drain(app);
             android.content.pm.PackageInfo info = app.getPackageManager().getPackageInfo(app.getPackageName(), 0);
-            String header = Diagnostics.environment(app) + "\n" + framework + "\n" + Diagnostics.describe(info);
+            String header = Diagnostics.environment(app) + "\n" + framework + "\n" + capabilityReport() + "\n" + Diagnostics.describe(info);
             if (!build.equals(Diagnostics.build(info))) return header + "\n构建已变更，请重新进入应用后复现。";
             String sync = journal.pending() == 0 ? "无待回传事件" : "待回传 " + journal.pending();
             if (journal.dropped() > 0) sync += " · 超出上限未回传 " + journal.dropped();

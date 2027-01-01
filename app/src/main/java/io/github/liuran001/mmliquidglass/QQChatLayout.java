@@ -240,6 +240,13 @@ final class QQChatLayout<V> {
         return !ambiguous && messages != null && row != null;
     }
 
+    // QQ may preload an empty AIOGestureLayout on the home page. It is not yet
+    // evidence of a broken chat. Preserve diagnostics for partially matched chats.
+    boolean hasChatContent() {
+        return editors != 0 || lists != 0 || titles != 0 || bars != 0 || hiddenBars != 0
+                || notices != 0 || wallpaper != null || plus != null || !blurLayers.isEmpty() || ambiguous;
+    }
+
     boolean canStyleTitle() {
         return !ambiguous && !fullscreen && messages != null && title != null;
     }

@@ -280,7 +280,8 @@ final class WeChatComposer extends Drawable {
     }
 
     private static void probe(ViewGroup footer) {
-        if (!GlassConfig.floatingChat || !footer.isAttachedToWindow()) return;
+        if(!footer.isAttachedToWindow())return;
+        if(!GlassConfig.floatingChat){watch(footer.getRootView());return;}
         try {
             View root = footer.getRootView();
             watch(root);
@@ -308,7 +309,12 @@ final class WeChatComposer extends Drawable {
 
     static void watch(View view) {
         WINDOWS.put(view, Boolean.TRUE);
-        if (GlassConfig.floatingChat && !WATCHED.containsKey(view)) {
+        if(!GlassConfig.floatingChat){
+            FeatureProbe.watch(view,CapabilityStore.CHAT,WeChatComposer::recognizesComposer);
+            return;
+        }
+        FeatureProbe.stop(view,CapabilityStore.CHAT);
+        if (!WATCHED.containsKey(view)) {
             int identifier = view.getResources().getIdentifier("qhl", "id", HostApp.WECHAT.pkg);
             if (identifier == 0) {
                 HostDiagnostics.record(view, DiagnosticEvent.CHAT_ID);
@@ -337,6 +343,8 @@ final class WeChatComposer extends Drawable {
             ComposerWatcher watcher = ref.get();
             if (watcher != null) watcher.dispose();
         }
+        for(View decor:new ArrayList<>(WINDOWS.keySet()))
+            if(decor!=null&&decor.isAttachedToWindow())FeatureProbe.watch(decor,CapabilityStore.CHAT,WeChatComposer::recognizesComposer);
     }
 
     private static final class ComposerWatcher implements ViewTreeObserver.OnGlobalLayoutListener,
@@ -393,6 +401,7 @@ final class WeChatComposer extends Drawable {
                         WeChatComposer weChatComposerBind = WeChatComposer.bind((ViewGroup) viewFindViewById, (ViewGroup) parent);
                         if (weChatComposerBind != null) {
                             this.composer = weChatComposerBind;
+                            HostDiagnostics.observeCapability(viewFindViewById,CapabilityStore.CHAT);
                             candidate = null;
                             HostDiagnostics.record(viewFindViewById, DiagnosticEvent.CHAT_BOUND, "资源名");
                             if (!HostDiagnostics.attachHook) ViewTrace.capture((View) parent, DiagnosticEvent.WX_TREE);
@@ -427,7 +436,10 @@ final class WeChatComposer extends Drawable {
                     return;
                 }
                 composer = bindStructure(footer, trace, roles);
-                if (composer != null) failed = null;
+                if (composer != null) {
+                    failed = null;
+                    HostDiagnostics.observeCapability(footer,CapabilityStore.CHAT);
+                }
                 HostDiagnostics.record(footer, composer == null ? DiagnosticEvent.CHAT_LAYOUT
                         : DiagnosticEvent.CHAT_BOUND, trace.mapping(roles));
                 if (composer != null) composer.refresh();
@@ -446,6 +458,14 @@ final class WeChatComposer extends Drawable {
             weChatComposer.onPreDrawFrame();
             return true;
         }
+    }
+
+    private static boolean matchesStructure(LayoutTrace<View> t,LayoutTrace.Roles r){
+        return r!=null&&t.view(r.row) instanceof ViewGroup&&t.view(r.row).isShown()
+                &&t.view(r.row).getLayoutParams() instanceof LinearLayout.LayoutParams
+                &&t.view(r.toggle) instanceof ImageView&&t.view(r.emoji) instanceof ImageView
+                &&t.view(r.plus) instanceof ImageView&&t.view(r.panel) instanceof ViewGroup
+                &&t.view(r.voice) instanceof Button&&(t.view(r.send)==null||t.view(r.send) instanceof Button);
     }
 
     private static WeChatComposer bindStructure(ViewGroup footer, LayoutTrace<View> t, LayoutTrace.Roles r) {
@@ -497,6 +517,38 @@ final class WeChatComposer extends Drawable {
                     view, viewFind7, viewGroup2, (ViewGroup) viewFind8, null);
         }
         return null;
+    }
+
+    /** Read-only equivalent of the resource and structural selectors; never construct/bind. */
+    private static boolean recognizesComposer(View root){
+        ViewGroup footer=findShownFooter(root,0,new int[]{0});
+        if(footer==null)return false;
+        View row=find(footer,"qhl");
+        if(row instanceof ViewGroup && row.isShown()&&matchesResource((ViewGroup)row,footer))return true;
+        LayoutTrace<View> trace=ViewTrace.read(footer,DiagnosticEvent.WX_TREE);
+        return matchesStructure(trace,trace.roles());
+    }
+    private static ViewGroup findShownFooter(View v,int depth,int[] visited){
+        if(v==null||!v.isShown()||depth>32||++visited[0]>2000)return null;
+        if(v instanceof ViewGroup&&FOOTER_CLASS.equals(v.getClass().getName()))return (ViewGroup)v;
+        if(v instanceof ViewGroup){
+            ViewGroup g=(ViewGroup)v;
+            for(int i=0;i<g.getChildCount();i++){
+                ViewGroup found=findShownFooter(g.getChildAt(i),depth+1,visited);
+                if(found!=null)return found;
+            }
+        }
+        return null;
+    }
+    private static boolean matchesResource(ViewGroup row,ViewGroup footer){
+        View wrap=find(row,"o44"),field=wrap==null?null:find(wrap,"d9e"),voice=find(row,"p6x"),
+                toggle=find(row,"bpe"),emoji=find(row,"bqr"),plus=find(row,"bjz"),
+                frame=find(footer,"bl9"),backing=find(footer,"bl8"),panel=find(footer,"bkc");
+        return wrap instanceof ViewGroup&&field instanceof ViewGroup&&voice instanceof Button
+                &&wrap.getParent()==voice.getParent()&&toggle instanceof ImageView&&emoji instanceof ImageView
+                &&plus instanceof ImageView&&row.getLayoutParams() instanceof LinearLayout.LayoutParams
+                &&row.getParent() instanceof LinearLayout&&frame==row.getParent()
+                &&backing instanceof ViewGroup&&panel instanceof ViewGroup;
     }
 
     private static View find(View view, String str) {

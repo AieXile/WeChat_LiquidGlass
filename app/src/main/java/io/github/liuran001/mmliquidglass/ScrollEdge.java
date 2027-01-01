@@ -57,12 +57,26 @@ final class ScrollEdge {
     private final Paint mask = new Paint(), veil = new Paint();
     private final Shader[] ramps = new Shader[3];
     private int width, height, previousY, previousChild, statusHeight;
+    private long chatStripKey;
+    private boolean chatStripVisible;
     private boolean dirty = true, failed, lastDark;
     boolean sampledHorizontalScroll;
     final int pad;
 
     ScrollEdge(View bar, View wallpaper, ViewGroup messages, float dp) {
         this(bar, wallpaper, messages, dp, null);
+    }
+
+    // WeChat can bind the header before the first RecyclerView layout, then fade
+    // in the rows without changing the first child's identity or scroll position.
+    // Re-sample once after the entrance, even if no further input drives a frame.
+    private final Runnable finishEntrance = this::refreshStrip;
+
+    private void refreshStrip() {
+        if (failed || !bar.isAttachedToWindow()) return;
+        dirty = true;
+        status.invalidateSelf();
+        bar.invalidate();
     }
 
     // QQ keeps its status inset inside the title's parent. Keep the strip
@@ -153,7 +167,43 @@ final class ScrollEdge {
         if (target != null) target.getOverlay().add(status);
     }
 
-    boolean changed() { return changed(false); }
+    // Only WeChat calls this overload. Track the rows under the glass, not
+    // message data. RecyclerView can keep the same first child across a rebind.
+    boolean changed() {
+        if (failed) return false;
+        boolean visible = bar.isShown() && messages != null && messages.isShown();
+        boolean wasMoving = moving;
+        if (visible != chatStripVisible) {
+            chatStripVisible = visible;
+            bar.removeCallbacks(finishEntrance);
+            if (visible) bar.postOnAnimationDelayed(finishEntrance, 450);
+            dirty = true;
+        }
+        if (visible) {
+            bar.getLocationInWindow(origin);
+            messages.getLocationInWindow(pos);
+            int top = pos[1] - origin[1] - messages.getScrollY();
+            int bottom = bar.getHeight() + pad;
+            int count = messages.getChildCount();
+            long key = count;
+            for (int i = 0; i < count; i++) {
+                View child = messages.getChildAt(i);
+                float y = top + child.getY();
+                if (child.getVisibility() != View.VISIBLE || child.getAlpha() <= 0f
+                        || y >= bottom || y + child.getHeight() <= -pad) continue;
+                key = 31 * key + System.identityHashCode(child);
+                key = 31 * key + Math.round(y);
+                key = 31 * key + child.getHeight();
+                key = 31 * key + Float.floatToIntBits(child.getAlpha());
+                key = 31 * key + (child.isDirty() ? 1 : 0);
+            }
+            if (chatStripKey != key) dirty = true;
+            chatStripKey = key;
+        }
+        changed(false);
+        if (wasMoving && !moving && visible) refreshStrip();
+        return dirty;
+    }
 
     boolean changed(boolean messageScrollChanged) {
         if (failed) return false;
@@ -204,6 +254,7 @@ final class ScrollEdge {
     }
 
     void detach() {
+        bar.removeCallbacks(finishEntrance);
         setStatusHost(null);
     }
 

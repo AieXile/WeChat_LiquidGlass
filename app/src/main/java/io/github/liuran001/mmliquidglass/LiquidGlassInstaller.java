@@ -130,6 +130,7 @@ final class LiquidGlassInstaller {
         if (!GlassConfig.floatingTabs) {
             // The installer changes window insets, pager dimensions and native tab parents.
             HostDiagnostics.record(decorView, DiagnosticEvent.OFF);
+            FeatureProbe.watch(decorView,CapabilityStore.TABS,LiquidGlassInstaller::recognizesTabs);
             // Rebuild only the decorated home when returning from Settings.
             if (liquidGlassHostLayout != null && liquidGlassHostLayout.getRootView() == decorView) {
                 decorView.post(() -> {
@@ -144,6 +145,7 @@ final class LiquidGlassInstaller {
             }
             return;
         }
+        FeatureProbe.stop(decorView,CapabilityStore.TABS);
         sActivityRef = new WeakReference<>(activity);
         if (liquidGlassHostLayout == null) {
             hideStockBarUntilInstalled(decorView);
@@ -162,7 +164,11 @@ final class LiquidGlassInstaller {
                 LiquidGlassHostLayout liquidGlassHostLayout = sHostRef.get();
                 if (liquidGlassHostLayout != null && liquidGlassHostLayout.isAttachedToWindow() && liquidGlassHostLayout.getRootView() == view.getRootView()) {
                     View bar = sTabViewRef.get();
-                    if (bar != null) HostDiagnostics.record(bar, DiagnosticEvent.ATTACHED);
+                    if (bar != null) {
+                        HostDiagnostics.record(bar, DiagnosticEvent.ATTACHED);
+                        if(sTabRowRef.get()!=null&&sPagerRef.get()!=null&&bar.isAttachedToWindow())
+                            HostDiagnostics.observeCapability(bar,CapabilityStore.TABS);
+                    }
                     reassertBottom(activity);
                     return;
                 }
@@ -242,6 +248,8 @@ final class LiquidGlassInstaller {
         LiquidGlassHostLayout liquidGlassHostLayout = new LiquidGlassHostLayout(context, viewGroupFindBackdrop, viewGroup);
         int paddingBottom = viewGroup.getPaddingBottom();
         ViewGroup viewGroupFindTabRow = TabBarBridge.findTabRow(viewGroup);
+        if(viewGroupFindTabRow!=null&&viewGroupFindTabRow.getChildCount()>=2)
+            HostDiagnostics.observeCapability(viewGroup,CapabilityStore.TABS);
         int iContentBarHeight = contentBarHeight(viewGroupFindTabRow, viewGroup.getHeight() - paddingBottom);
         liquidGlassHostLayout.setupShadow(f);
         int iShadowPad = liquidGlassHostLayout.shadowPad();
@@ -1353,6 +1361,15 @@ final class LiquidGlassInstaller {
             return;
         }
         extendPagesToBottom(viewGroup);
+    }
+
+    private static boolean recognizesTabs(View decor){
+        ViewGroup bar=TabBarBridge.locateTabView(decor);
+        if(bar==null||!bar.isAttachedToWindow()||!bar.isShown()||bar.getWidth()<=0
+                ||!(bar.getParent() instanceof ViewGroup))return false;
+        ViewGroup parent=(ViewGroup)bar.getParent();
+        ViewGroup row=TabBarBridge.findTabRow(bar);
+        return row!=null&&row.getChildCount()>=2&&row.isShown()&&findBackdrop(parent,bar)!=null;
     }
 
     private static ViewGroup findBackdrop(ViewGroup viewGroup, View view) {

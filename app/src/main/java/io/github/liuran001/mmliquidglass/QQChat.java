@@ -49,7 +49,11 @@ final class QQChat implements View.OnAttachStateChangeListener, ViewTreeObserver
 
     static void watch(View decor) {
         windows.put(decor, Boolean.TRUE);
-        if (!GlassConfig.floatingChat) return;
+        if (!GlassConfig.floatingChat) {
+            FeatureProbe.watch(decor,CapabilityStore.CHAT,QQChat::recognizesDock);
+            return;
+        }
+        FeatureProbe.stop(decor,CapabilityStore.CHAT);
         QQChat chat = (QQChat) decor.getTag(WATCHER);
         if (chat == null) chat = new QQChat(decor);
         chat.dirty = true;
@@ -61,7 +65,10 @@ final class QQChat implements View.OnAttachStateChangeListener, ViewTreeObserver
             if (decor == null || !decor.isAttachedToWindow()) continue;
             QQChat chat = (QQChat) decor.getTag(WATCHER);
             if (enable) watch(decor);
-            else if (chat != null) chat.dispose();
+            else {
+                if(chat!=null)chat.dispose();
+                FeatureProbe.watch(decor,CapabilityStore.CHAT,QQChat::recognizesDock);
+            }
         }
     }
 
@@ -288,7 +295,7 @@ final class QQChat implements View.OnAttachStateChangeListener, ViewTreeObserver
         boolean hasDock = located && views.row.getWidth() > 0 && (views.muteLabel != null
                 ? validMutedPanel() : views.editor instanceof EditText && views.send != null);
         if (!(views.messages instanceof ViewGroup) || (!hasDock && !views.canStyleTitle())) {
-            HostDiagnostics.record(root, DiagnosticEvent.QQ_CHAT_LAYOUT, summary);
+            if (views.hasChatContent()) HostDiagnostics.record(root, DiagnosticEvent.QQ_CHAT_LAYOUT, summary);
             restore();
             return;
         }
@@ -307,6 +314,7 @@ final class QQChat implements View.OnAttachStateChangeListener, ViewTreeObserver
                     ? "缺少共同控制层" : HostDiagnostics.type("工具栏", ViewGroup.class, views.tools)));
             return;
         }
+        if(hasDock)HostDiagnostics.observeCapability(root,CapabilityStore.CHAT);
         if (Build.VERSION.SDK_INT >= 31 && controls.isHardwareAccelerated()) shadows = new QQChatShadows(controls);
         if (views.title != null) {
             chrome.rememberTitle(views.title);
@@ -324,8 +332,11 @@ final class QQChat implements View.OnAttachStateChangeListener, ViewTreeObserver
                 + (views.tools != null) + " wallpaper=" + (views.wallpaper != null));
     }
 
-    private boolean validMutedPanel() {
+    private boolean validMutedPanel() { return validMutedPanel(views,position); }
+
+    private static boolean validMutedPanel(QQChatLayout<View> views,int[] position) {
         View panel = views.row, input = views.muteInput, tools = views.muteTools;
+        if(panel==null||input==null||tools==null)return false;
         if (!(views.muteLabel instanceof TextView) || panel.getWidth() != input.getWidth()
                 || panel.getWidth() != tools.getWidth() || panel.getLeft() != input.getLeft()
                 || panel.getLeft() != tools.getLeft() || views.muteLabel.getHeight() <= 0) return false;
@@ -338,6 +349,18 @@ final class QQChat implements View.OnAttachStateChangeListener, ViewTreeObserver
         tools.getLocationInWindow(position);
         return QQChatLayout.mutedBounds(top, panel.getHeight(), start, start + input.getHeight(),
                 position[1], position[1] + tools.getHeight(), center, panel.getResources().getDisplayMetrics().density);
+    }
+
+    /** Same native structure/geometry prerequisites as bind(), without touching views. */
+    private static boolean recognizesDock(View decor){
+        View root=visibleChat(decor);
+        if(root==null||!root.isShown())return false;
+        QQChatLayout<View> layout=new QQChatLayout<>(TREE);
+        boolean found=layout.locate(root);
+        if(!found||layout.fullscreen||!(layout.messages instanceof ViewGroup)||layout.row==null||layout.row.getWidth()<=0)return false;
+        if(!(layout.back instanceof TextView)||!(layout.title instanceof ViewGroup))layout.title=null;
+        boolean dock=layout.muteLabel!=null?validMutedPanel(layout,new int[2]):layout.editor instanceof EditText&&layout.send!=null;
+        return dock&&controls(layout)!=null&&(layout.tools==null||layout.tools instanceof ViewGroup);
     }
 
     private void bindDock(ViewGroup controls) {
