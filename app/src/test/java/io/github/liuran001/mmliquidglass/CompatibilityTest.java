@@ -45,15 +45,47 @@ public final class CompatibilityTest {
             throw new AssertionError("accepted ambiguous settings lists");
         } catch (NoSuchFieldException expected) { }
         assert MemberResolver.settingRows(adapter, String.class) == null;
-        assert MemberResolver.simpleInputGetter(OldModel.class).getName().equals("n");
-        assert MemberResolver.simpleInputGetter(NewModel.class).getName().equals("m");
+        class QQ920 {
+            public Item K() { return null; }
+            public Group O() { return null; }
+            public void v0(Group[] groups) {}
+            public void n0(Item item) {}
+            private java.util.List<Item> G, F, unrelated;
+        }
+        QQ920 legacy = new QQ920();
+        Item channel = new Item(), hidden = new Item(), last = new Item();
+        legacy.F = java.util.List.of(hidden, channel, last);
+        legacy.G = java.util.List.of(channel);
+        assert MemberResolver.settingRows(legacy, Item.class) == legacy.F;
+        legacy.G = new java.util.ArrayList<>(legacy.F);
+        assert MemberResolver.settingRows(legacy, Item.class) == legacy.F;
+        for (var wrong : java.util.List.of(java.util.List.of(last, channel),
+                java.util.List.of(new Item()), java.util.List.of(channel, channel))) {
+            legacy.G = wrong;
+            try {
+                MemberResolver.settingRows(legacy, Item.class);
+                throw new AssertionError("accepted unrelated or reordered rows");
+            } catch (NoSuchFieldException expected) { }
+        }
+        legacy.G = java.util.List.of(channel);
+        legacy.unrelated = java.util.List.of(last);
+        try {
+            MemberResolver.settingRows(legacy, Item.class);
+            throw new AssertionError("accepted third list");
+        } catch (NoSuchFieldException expected) { }
+        assert MemberResolver.rowGetter(QQ920.class, Item.class).getName().equals("K");
+        assert MemberResolver.rowGetter(QQ920.class, Group.class).getName().equals("O");
+        assert MemberResolver.uniqueUpdate(QQ920.class, Group[].class).getName().equals("v0");
+        assert MemberResolver.uniqueUpdate(QQ920.class, Item.class).getName().equals("n0");
+        assert MemberResolver.simpleInputTarget(OldModel.class).getName().equals("n");
+        assert MemberResolver.simpleInputTarget(NewModel.class).getName().equals("m");
         assert MemberResolver.rowGetter(OldModel.class, Item.class).getName().equals("I");
         assert MemberResolver.rowGetter(OldModel.class, Group.class).getName().equals("M");
         assert MemberResolver.rowGetter(NewModel.class, Item.class).getName().equals("J");
         assert MemberResolver.rowGetter(NewModel.class, Group.class).getName().equals("N");
         for (Class<?> type : new Class<?>[]{Unknown.class, Ambiguous.class}) {
             try {
-                MemberResolver.simpleInputGetter(type);
+                MemberResolver.simpleInputTarget(type);
                 throw new AssertionError("accepted non-unique input selector");
             } catch (NoSuchMethodException expected) { }
             try {
@@ -388,11 +420,41 @@ public final class CompatibilityTest {
         Node line = new Node("android.widget.LinearLayout", icon, label);
         Node muted = new Node(frame, new Node(frame, line));
         Node wrap = new Node(QQChatLayout.INPUT_WRAP, new Node(line.type, icon, new Node(line.type), normal));
+        // #3, 17260 and 17600. The native strip starts GONE, but the
+        // standard editor and all five shortcut views have already been built.
+        Node strip = new Node(QQChatLayout.TOOLS, icon,
+                new Node("com.tencent.qqnt.aio.shortcutbar.widget.CountImageView"), icon, badge, icon);
+        Node third = new Node(layer, strip, wrap, title);
+        Node simple = new Node(QQChatLayout.ROOT, list, third);
+        strip.visible = false;
+        assert layout.locate(simple) && layout.initialShortcutBar() == strip;
+        assert layout.tools == null && !layout.toolsChanged();
+        strip.visible = true;
+        assert layout.toolsChanged() && layout.locate(simple) && layout.tools == strip;
+        assert layout.initialShortcutBar() == null;
+        assert QQChatLayout.dockHeight(193, 193, 158, 0, 3.6f) == 351;
+        assert QQChatLayout.dockHeight(193, 0, 158, 0, 3.6f) == 193;
+        strip.visible = false;
+        send.visible = false;
+        assert layout.locate(simple) && layout.initialShortcutBar() == null;
+        send.visible = true;
+        assert layout.locate(new Node(QQChatLayout.ROOT, list, third, tools)) && layout.initialShortcutBar() == null;
+        assert layout.locate(new Node(QQChatLayout.ROOT, list, third, panel)) && layout.initialShortcutBar() == null;
+        assert layout.locate(new Node(QQChatLayout.ROOT, list, title, wrap, new Node(layer, strip)))
+                && layout.initialShortcutBar() == null;
+        assert layout.locate(new Node(QQChatLayout.ROOT, list, title, new Node(layer, strip, compact)))
+                && layout.initialShortcutBar() == null;
+        more.children[0].id = "mx_";
+        actions.visible = true;
+        wrap.children[0].children[2] = edited;
+        assert layout.locate(simple) && layout.fullscreen && layout.initialShortcutBar() == null;
+        wrap.children[0].children[2] = normal;
         Node group = new Node(QQChatLayout.ROOT, list, lower, new Node(layer, tools, wrap, title, muted));
         tools.visible = normal.visible = false;
         assert layout.locate(group) && layout.row == muted && layout.title == title;
         assert layout.muteLabel == label && layout.muteInput == wrap && layout.muteTools == tools && layout.muteRow == normal;
         assert layout.editor == null && layout.send == null && layout.tools == null;
+        assert layout.initialShortcutBar() == null;
         assert !layout.locate(new Node(QQChatLayout.ROOT, list, new Node(layer, tools, wrap, title, muted, muted)));
         assert layout.canStyleTitle() && layout.muteLabel == null;
         assert !layout.locate(new Node(QQChatLayout.ROOT, list, title, new Node(layer, tools, wrap), muted));
@@ -414,6 +476,67 @@ public final class CompatibilityTest {
     }
 
     private static void checkQQHeader() {
+        // WeChat Pay: the old 121px center spacing shrank two separate buttons.
+        assert ChatHeaderGeometry.pairWidth(1009, 1130, 131) == 262;
+        assert ChatHeaderGeometry.pairWidth(1130, 1009, 131) == 262;
+        assert ChatHeaderGeometry.pairWidth(280, 330, 43) == 93;
+        // Two independently aligned native WeChat actions must remain inside
+        // the toolbar, leave a four-dp gap and have the same visible radius.
+        float a=ChatHeaderGeometry.actionRadius(360,56,295,28,Float.NaN,338,1);
+        float b=ChatHeaderGeometry.actionRadius(360,56,338,28,295,Float.NaN,1);
+        float equal=Math.min(a,b);
+        assert equal==19.5f : equal;
+        assert 295+equal+4<=338-equal;
+        assert 338+equal<=358;
+        assert ChatHeaderGeometry.actionRadius(360,56,330,28,Float.NaN,Float.NaN,1)==21.5f;
+        assert ChatHeaderGeometry.actionRadius(360,56,335,26,334,Float.NaN,1)==0f;
+        ChatHeaderGeometry.Capsule capsule = new ChatHeaderGeometry.Capsule();
+        // WeChat: only wrap the 148 px text, not its 461 px title container.
+        assert capsule.fit(460, 608, 34, 95, 153, 875, 130, 2.7f, 6.95f, 123.05f);
+        assert capsule.left < 460 && capsule.right > 608 && capsule.right - capsule.left < 250;
+        assert capsule.top == 6.95f && capsule.bottom == 123.05f;
+        assert capsule.fit(460, 608, 7, 116, 153, 875, 130, 2.7f, 6.95f, 123.05f);
+        assert capsule.top == 6.95f && capsule.bottom == 123.05f;
+        // QQ at 1216 px: the two-line private title and single-line group
+        // title must have the same 140 px height without changing their widths.
+        assert capsule.fit(521, 695, 24, 138, 164, 943, 188, 3.04f, 24, 164);
+        assert capsule.top == 24 && capsule.bottom == 164;
+        assert Math.abs(capsule.left - 478.44f) < .01f && Math.abs(capsule.right - 737.56f) < .01f;
+        assert capsule.fit(219, 997, 62, 126, 164, 1052, 188, 3.04f, 24, 164);
+        assert capsule.top == 24 && capsule.bottom == 164;
+        assert Math.abs(capsule.left - 176.44f) < .01f && Math.abs(capsule.right - 1039.56f) < .01f;
+        // Same capsule, with the status line visible, hidden, and replaced.
+        // The 884 px screenshot has 8 px above the title and 24 px below.
+        for (int[] block : new int[][]{{124,194}, {147,187}, {137,207}, {124,194}}) {
+            assert capsule.fit(304, 580, block[0] - 99, block[1] - 99, 119, 685, 136, 2.2f, 17, 119);
+            float dy = capsule.contentShiftY;
+            assert block[0] + dy - 116 == 218 - (block[1] + dy);
+            assert capsule.top == 17 && capsule.bottom == 119;
+        }
+        assert capsule.contentShiftY == 8;
+        // 1216 px QQ header: the status text spans 434..789, but the dot and
+        // arrow make the whole row 424 px wide. Keep both clear of the curve.
+        float safeLeft = 164 + 18 * 3.04f, safeRight = 943 - 18 * 3.04f;
+        for (int row : new int[]{424, 710, 190, 424}) {
+            float scale = ChatHeaderGeometry.statusScale(1216, safeLeft, safeRight, row);
+            assert scale == (row == 710 ? 560f / 710 : 1f);
+            float half = row * scale / 2;
+            assert capsule.fit(608 - half, 608 + half, 36, 151, 164, 943, 188, 3.04f, 24, 164);
+            assert capsule.left <= 608 - half - 42 && capsule.right >= 608 + half + 42;
+            assert capsule.left + capsule.right == 1216 && capsule.right <= 943 - 4 * 3.04f;
+            assert capsule.top == 24 && capsule.bottom == 164;
+        }
+        // QQ: name, medal and a second line of status text. Reserve both controls.
+        assert capsule.fit(484, 956, 27, 159, 194, 1050, 180, 3.6f, 7.2f, 172.8f);
+        assert capsule.left > 194 && capsule.right < 1050 && capsule.top < 27 && capsule.bottom > 159;
+        assert capsule.fit(696, 744, 51, 128, 194, 1050, 180, 3.6f, 7.2f, 172.8f);
+        assert Math.abs(capsule.right - capsule.left - 148.8f) < .01f;
+        assert capsule.top == 7.2f && capsule.bottom == 172.8f;
+        assert capsule.fit(249, 995, 51, 128, 194, 1050, 180, 3.6f, 7.2f, 172.8f);
+        assert capsule.left >= 194 + 4 * 3.6f && capsule.right <= 1050 - 4 * 3.6f;
+        assert !capsule.fit(160, 995, 51, 128, 194, 1050, 180, 3.6f, 7.2f, 172.8f);
+        assert !capsule.fit(450, 450, 51, 128, 194, 1050, 180, 3.6f, 7.2f, 172.8f);
+        assert !capsule.fit(450, 750, 51, 128, 194, 1050, 0, 3.6f, 0, 0);
         // Meizu 21, 17090. The badge extends to x=153 and the additional
         // right action starts at x=875. Respect the bounds of both groups.
         float dp = 2.7f, radius = ChatHeaderGeometry.BUTTON_DP * dp / 2;

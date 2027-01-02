@@ -61,7 +61,7 @@ private sealed interface Route : NavKey {
     @Serializable data object Root : Route
     // Each entry row has a distinct key, even when the destination UI is shared.
     @Serializable enum class Detail : Route {
-        HomeUpdate, AboutUpdate, Collect, ViewReport, WeChatGuide, QQGuide, WeChatColor, QQColor
+        HomeUpdate, AboutUpdate, Collect, ViewReport, WeChatGuide, QQGuide, WeChatColor, QQColor, WeChatOffset, QQOffset
     }
 }
 private typealias OpenDetail = (Route.Detail) -> Unit
@@ -161,6 +161,8 @@ internal fun LiquidGlassSettings(activity: SettingsActivity, aboutOnly: Boolean)
                     Route.Detail.HomeUpdate, Route.Detail.AboutUpdate -> UpdatePage(activity, back)
                     Route.Detail.WeChatColor -> ColorPage(activity, false, back)
                     Route.Detail.QQColor -> ColorPage(activity, true, back)
+                Route.Detail.WeChatOffset -> OffsetPage(activity, false, back)
+                Route.Detail.QQOffset -> OffsetPage(activity, true, back)
                 }
             }
         }
@@ -363,16 +365,26 @@ private fun position(index:Int,count:Int):CardListPosition=when{
 @Composable
 private fun HostControls(activity:SettingsActivity,qq:Boolean,open:OpenDetail){
     val appName=if(qq)"QQ" else "微信"
+    val pkg=if(qq)HostApp.QQ.pkg else HostApp.WECHAT.pkg
     val cap=if(qq)activity.qqCapability else activity.wxCapability
     val state=if(qq)activity.qqAppearance else activity.wxAppearance
     val tabGate=activity.gate(qq,false)
     val chatGate=activity.gate(qq,true)
     val readyTabs=tabGate==CapabilityGate.State.READY
     val readyChat=chatGate==CapabilityGate.State.READY
+    val showTitle=readyChat && state?.knownTitle==true
     val selectableColor=activity.canColor(qq)
+    val selectableOffset=activity.canOffset(qq)
     val showOpen=cap?.installed==true&&activity.frameworkConnected&&activity.scopeKnown
-            && (if(qq)HostApp.QQ.pkg else HostApp.WECHAT.pkg) in activity.scopedTargets
+            && pkg in activity.scopedTargets
             && (!readyTabs||!readyChat)
+    val oldModule=showOpen && CapabilityGate.needsReload(cap.status,pkg in activity.staleTargets)
+    val reload=ModuleReload.stage(pkg)
+    val manual=showOpen && reload?.fallback==true
+    val restartNeeded=showOpen && (oldModule || cap.stale || cap.status==CapabilityGate.Report.NONE ||
+        cap.status==CapabilityGate.Report.UNAVAILABLE)
+    val canReload=(restartNeeded || manual) && reload?.busy!=true && !ModuleReload.restartBusy()
+    val openApp=showOpen && reload?.busy!=true
     val n=(if(readyTabs)1 else 0)+(if(readyChat)1 else 0)
     val bound=n>0
     val summary=when{
@@ -381,8 +393,8 @@ private fun HostControls(activity:SettingsActivity,qq:Boolean,open:OpenDetail){
         !activity.frameworkConnected->"已安装 · 等待框架连接"
         !activity.scopeKnown->"等待读取作用域"
         tabGate==CapabilityGate.State.OUT_OF_SCOPE->"尚未勾选作用域"
-        n==0&&(cap.status==CapabilityGate.Report.LEGACY||cap.status==CapabilityGate.Report.MODULE_MISMATCH)
-            ->"宿主仍运行旧版模块，请完全结束后重新打开"
+        reload!=null->reload.text
+        oldModule->"正在运行旧版模块，请重新启动$appName"
         n==0&&cap.status==CapabilityGate.Report.HOST_MISMATCH
             ->"宿主安装信息不一致，请重启目标应用"
         n==0&&(cap.status==CapabilityGate.Report.INVALID||cap.status==CapabilityGate.Report.STORAGE_FAILED)
@@ -400,24 +412,43 @@ private fun HostControls(activity:SettingsActivity,qq:Boolean,open:OpenDetail){
     }
     // A status row always reflects real state. No switch or sample default is rendered until
     // that specific native feature has been recognized and initial configuration is known.
-    val total=1+n+(if(selectableColor)1 else 0)+(if(showOpen)1 else 0)
+    val total=1+n+(if(showTitle)1 else 0)+(if(selectableColor)1 else 0)+(if(selectableOffset)1 else 0)+
+            listOf(canReload,manual,openApp).count { it }
     Group(appName){
         var index=0
         BasicComponent(title=if(cap?.installed==true)cap.version else appName,summary=summary,
             cardListPosition=position(index++,total))
         if(readyTabs&&state!=null)SwitchPreference(title="首页悬浮底栏",checked=state.tabs,
             onCheckedChange={activity.setAppearance(qq,"floating_tabs",it)},cardListPosition=position(index++,total))
+        if(selectableOffset&&state!=null)DetailPreference(
+            if(qq)Route.Detail.QQOffset else Route.Detail.WeChatOffset,
+            "主页底栏悬浮距离",statusText="${state.offsetDp} dp",
+            enabled=state.tabs,cardListPosition=position(index++,total),onOpen=open)
         if(readyChat&&state!=null)SwitchPreference(title="聊天悬浮输入栏",checked=state.chat,
             onCheckedChange={activity.setAppearance(qq,"floating_chat",it)},cardListPosition=position(index++,total))
+        if(showTitle)SwitchPreference(title=HostSettings.TITLE_CAPSULE,checked=state.titleCapsule,
+            summary=if(state.chat)"用玻璃胶囊包裹好友名或群名" else "开启「聊天悬浮输入栏」后生效",
+            onCheckedChange={activity.setAppearance(qq,GlassConfig.TITLE_CAPSULE,it)},cardListPosition=position(index++,total))
         if(selectableColor&&state!=null)DetailPreference(
             if(qq) Route.Detail.QQColor else Route.Detail.WeChatColor,
             if(qq)"底栏和发送键颜色" else "底栏图标和文字颜色",
             statusText=TabTint.label(state.color),
             enabled=(readyTabs&&state.tabs)||(qq&&readyChat&&state.chat),
             cardListPosition=position(index++,total),onOpen=open)
-        if(showOpen)ArrowPreference("打开$appName",cardListPosition=position(index,total),onClick={activity.openTarget(qq)})
+        if(canReload)ArrowPreference(if(manual)"重试自动重启$appName" else "一键重启$appName",
+            summary="需要 Root 授权；请先保存草稿、结束通话与传输",
+            cardListPosition=position(index++,total),onClick={activity.reloadTarget(qq)})
+        if(manual)ArrowPreference("手动重启$appName",summary="前往系统应用信息",cardListPosition=position(index++,total),
+            onClick={activity.openTargetSettings(qq)})
+        if(openApp)ArrowPreference("打开$appName",cardListPosition=position(index,total),onClick={activity.openTarget(qq)})
     }
-    if(showOpen){
+    if(manual){
+        Hint("请先保存草稿，等通话和文件传输结束。在应用信息中点「强行停止」，再返回这里打开$appName。")
+    } else if(reload?.busy==true){
+        Hint("正在处理$appName。只有新版模块回报后才会更新识别状态。")
+    } else if(restartNeeded){
+        Hint("只停止并打开当前用户的$appName，不清除数据。未获 Root 授权时可手动重启。")
+    } else if(showOpen){
         val needed=when{
             !readyTabs&&!readyChat->"打开首页及任一聊天页，返回后查看识别结果。"
             !readyTabs->"打开应用首页，返回后查看底栏识别结果。"
@@ -493,6 +524,9 @@ private fun LazyListScope.hostGuide(qq:Boolean){
             BasicComponent(title="聊天悬浮输入栏",
                 summary=if(qq)"头像 → 设置 → 通用 → 主页底部导航栏设置\n分别控制返回键、菜单、输入框和下方工具栏的玻璃效果。"
                     else "我 → 设置 → 聊天\n在「可按住 转文字」下方单独开启。",
+                cardListPosition=CardListPosition.Middle)
+            BasicComponent(title=HostSettings.TITLE_CAPSULE,
+                summary="在「聊天悬浮输入栏」下方设置。默认关闭，微信和 QQ 分别保存。",
                 cardListPosition=CardListPosition.Tail)
         }
     }
@@ -705,6 +739,61 @@ private fun ReleaseNotes(body:String){
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun OffsetPage(activity:SettingsActivity,qq:Boolean,back:()->Unit){
+    val state=if(qq)activity.qqAppearance else activity.wxAppearance
+    val min=AppearanceProtocol.OFFSET_MIN_DP
+    val max=AppearanceProtocol.OFFSET_MAX_DP
+    var offset by rememberSaveable(qq){mutableIntStateOf((state?.offsetDp?:AppearanceProtocol.OFFSET_DEFAULT_DP).coerceIn(min,max))}
+    val available=activity.canOffset(qq)&&state?.tabs==true
+    SettingsScaffold(if(qq)"QQ 底栏悬浮距离" else "微信底栏悬浮距离",false,back,bottom={
+        Box(Modifier.fillMaxWidth().padding(horizontal=16.dp,vertical=12.dp)){
+            Button(onClick={activity.setAppearance(qq,GlassConfig.HOME_BAR_OFFSET,offset,back)},
+                enabled=available,modifier=Modifier.fillMaxWidth(),colors=ButtonDefaults.buttonColorsPrimary()){
+                Text("应用")
+            }
+        }
+    }){
+        if(!available){item("unavailable"){Hint("请先识别并开启主页悬浮底栏。")};return@SettingsScaffold}
+        item("offset"){
+            Group("底部间距"){
+                Column(Modifier.fillMaxWidth().padding(16.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
+                    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,
+                        verticalAlignment=Alignment.CenterVertically){
+                        Text("距底部额外距离",style=COUITheme.textStyles.body1)
+                        Text("$offset dp",style=COUITheme.textStyles.headline1,color=COUITheme.colorScheme.primary)
+                    }
+                    Slider(value=offset.toFloat(),onValueChange={offset=kotlin.math.round(it).toInt().coerceIn(min,max)},
+                        valueRange=min.toFloat()..max.toFloat(),steps=max-min-1,modifier=Modifier.fillMaxWidth())
+                    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
+                        Text("贴近底部",style=COUITheme.textStyles.footnote1,color=COUITheme.colorScheme.onBackgroundVariant)
+                        Text("向上悬浮",style=COUITheme.textStyles.footnote1,color=COUITheme.colorScheme.onBackgroundVariant)
+                    }
+                    Box(Modifier.fillMaxWidth().height(132.dp).background(COUITheme.colorScheme.background,
+                        RoundedCornerShape(16.dp)),contentAlignment=Alignment.BottomCenter){
+                        // The fixed-height capsule moves vertically; only the gap changes.
+                        Box(Modifier.padding(bottom=(offset+12).dp).fillMaxWidth(.74f).height(56.dp)
+                            .background(COUITheme.colorScheme.surfaceContainer,RoundedCornerShape(50)),
+                            contentAlignment=Alignment.Center){
+                            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceEvenly){
+                                Icon(COUIIcons.Home,null,tint=COUITheme.colorScheme.primary)
+                                Icon(COUIIcons.Info,null,tint=COUITheme.colorScheme.onBackgroundVariant)
+                                Icon(COUIIcons.Settings,null,tint=COUITheme.colorScheme.onBackgroundVariant)
+                            }
+                        }
+                        Box(Modifier.padding(bottom=4.dp).width(32.dp).height(4.dp)
+                            .background(COUITheme.colorScheme.onBackgroundVariant,RoundedCornerShape(50)))
+                    }
+                    Text("悬浮距离预览（示意）",style=COUITheme.textStyles.footnote1,color=COUITheme.colorScheme.onBackgroundVariant)
+                }
+                ArrowPreference(title="恢复默认",statusText="${AppearanceProtocol.OFFSET_DEFAULT_DP} dp",
+                    cardListPosition=CardListPosition.Full,onClick={offset=AppearanceProtocol.OFFSET_DEFAULT_DP})
+            }
+        }
+        item("hint"){Hint("从系统导航安全区上沿算起的额外距离。0 dp 贴近安全区，数值越大底栏越向上；底栏尺寸不变。微信和 QQ 独立保存。")}
     }
 }
 

@@ -352,6 +352,7 @@ final class WeChatComposer extends Drawable {
         private WeChatComposer composer;
         private final View decor;
         private final int rowId;
+        private final WeChatServiceChat service;
         private WeakReference<ViewGroup> candidate;
         private WeakReference<View> candidateRow;
         private WeakReference<ViewGroup> failed;
@@ -359,6 +360,7 @@ final class WeChatComposer extends Drawable {
         ComposerWatcher(View view, int i) {
             this.decor = view;
             this.rowId = i;
+            this.service = new WeChatServiceChat(view);
         }
 
         @Override public void onViewAttachedToWindow(View view) {}
@@ -369,6 +371,7 @@ final class WeChatComposer extends Drawable {
 
         void dispose() {
             WATCHED.remove(decor);
+            service.restore();
             decor.removeOnAttachStateChangeListener(this);
             ViewTreeObserver observer = decor.getViewTreeObserver();
             if (observer.isAlive()) {
@@ -383,7 +386,19 @@ final class WeChatComposer extends Drawable {
 
         @Override
         public void onGlobalLayout() {
-            if (!GlassConfig.floatingChat) return;
+            if (!GlassConfig.floatingChat) { service.restore(); return; }
+            try {
+                bindRegular();
+            } finally {
+                try { service.refresh(composer == null); }
+                catch (RuntimeException | LinkageError failure) {
+                    service.restore();
+                    HostDiagnostics.error("微信服务号会话", failure);
+                }
+            }
+        }
+
+        private void bindRegular() {
             WeChatComposer weChatComposer = this.composer;
             if (weChatComposer != null) {
                 if (weChatComposer.row.isAttachedToWindow() && this.composer.row.isShown()) {
@@ -394,10 +409,14 @@ final class WeChatComposer extends Drawable {
                     this.composer = null;
                 }
             }
-            View viewFindViewById = rowId == 0 ? null : decor.findViewById(rowId);
+            // A retained hidden conversation can contain the same resource id.
+            // Bind the current visible footer only.
+            ViewGroup visibleFooter = findShownFooter(decor, 0, new int[]{0});
+            View viewFindViewById = visibleFooter == null || rowId == 0 ? null : visibleFooter.findViewById(rowId);
             if ((viewFindViewById instanceof ViewGroup) && viewFindViewById.isShown()) {
                 for (ViewParent parent = viewFindViewById.getParent(); parent instanceof View; parent = parent.getParent()) {
                     if (parent.getClass().getName().equals(WeChatComposer.FOOTER_CLASS)) {
+                        if (matchesResource((ViewGroup)viewFindViewById, (ViewGroup)parent)) service.restore();
                         WeChatComposer weChatComposerBind = WeChatComposer.bind((ViewGroup) viewFindViewById, (ViewGroup) parent);
                         if (weChatComposerBind != null) {
                             this.composer = weChatComposerBind;
@@ -435,6 +454,7 @@ final class WeChatComposer extends Drawable {
                     failed = null;
                     return;
                 }
+                if (matchesStructure(trace, roles)) service.restore();
                 composer = bindStructure(footer, trace, roles);
                 if (composer != null) {
                     failed = null;
@@ -453,6 +473,7 @@ final class WeChatComposer extends Drawable {
         public boolean onPreDraw() {
             WeChatComposer weChatComposer = this.composer;
             if (weChatComposer == null || !weChatComposer.styled || !this.composer.row.isShown()) {
+                if (weChatComposer == null) service.beforeDraw();
                 return true;
             }
             weChatComposer.onPreDrawFrame();
@@ -522,15 +543,16 @@ final class WeChatComposer extends Drawable {
     /** Read-only equivalent of the resource and structural selectors; never construct/bind. */
     private static boolean recognizesComposer(View root){
         ViewGroup footer=findShownFooter(root,0,new int[]{0});
-        if(footer==null)return false;
+        if(footer==null)return WeChatServiceChat.recognizes(root);
         View row=find(footer,"qhl");
         if(row instanceof ViewGroup && row.isShown()&&matchesResource((ViewGroup)row,footer))return true;
         LayoutTrace<View> trace=ViewTrace.read(footer,DiagnosticEvent.WX_TREE);
-        return matchesStructure(trace,trace.roles());
+        return matchesStructure(trace,trace.roles()) || WeChatServiceChat.recognizes(root);
     }
     private static ViewGroup findShownFooter(View v,int depth,int[] visited){
         if(v==null||!v.isShown()||depth>32||++visited[0]>2000)return null;
-        if(v instanceof ViewGroup&&FOOTER_CLASS.equals(v.getClass().getName()))return (ViewGroup)v;
+        if(v instanceof ViewGroup&&FOOTER_CLASS.equals(v.getClass().getName()))
+            return v.getWidth()>0&&v.getHeight()>0 ? (ViewGroup)v : null;
         if(v instanceof ViewGroup){
             ViewGroup g=(ViewGroup)v;
             for(int i=0;i<g.getChildCount();i++){
@@ -686,6 +708,7 @@ final class WeChatComposer extends Drawable {
                             WeChatHeader.touch((View) self, (MotionEvent) chain.getArg(0));
                         }
                         if (!GlassConfig.floatingChat) return;
+                        WeChatServiceChat.touch((ViewGroup)self, (MotionEvent)chain.getArg(0));
                         WeChatComposer composer = ACTIVE_BY_FOOTER.get(self);
                         if (composer != null) {
                             Object arg0 = chain.getArg(0);
@@ -1467,14 +1490,7 @@ final class WeChatComposer extends Drawable {
             unclip(chatContent);
         }
         int bottom = Math.min(footer.getBottom(), chatScrollLayout.getHeight() + chatScrollLayout.getScrollY());
-        int top = header != null && Build.VERSION.SDK_INT >= 31 && chatScrollLayout.getParent() instanceof View
-                ? -Math.max(0, ((View) chatScrollLayout.getParent()).getTop()) : 0;
-        // Standalone ChattingUI places the entire chat below its action bar.
-        if (header != null && Build.VERSION.SDK_INT >= 31 && chatBackgroundRoot != null
-                && chatBackgroundRoot.getTop() > 0) {
-            chatBackgroundRoot.getLocationInWindow(probeLoc);
-            top -= Math.max(0, probeLoc[1]);
-        }
+        int top = -WeChatLayout.chatTopInset(chatBackgroundRoot, chatScrollLayout, header != null);
         if (viewport != null) {
             int below = hasVisiblePanelContent() ? Math.min(footer.getTop() + row.getHeight(), bottom) : bottom;
             viewport.update(-top, Math.max(0, below - chatContent.getBottom()));

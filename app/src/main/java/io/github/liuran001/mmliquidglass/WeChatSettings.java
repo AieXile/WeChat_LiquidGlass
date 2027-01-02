@@ -89,6 +89,7 @@ final class WeChatSettings implements ViewTreeObserver.OnGlobalLayoutListener, V
             group.setOrientation(LinearLayout.VERTICAL);
             if (chat) {
                 add(group, title, sample, HostSettings.CHAT, GlassConfig.FLOATING_CHAT, GlassConfig.floatingChat);
+                add(group, title, sample, HostSettings.TITLE_CAPSULE, GlassConfig.TITLE_CAPSULE, GlassConfig.titleCapsule);
                 add(group, title, sample, HostDiagnostics.OPTION, null, false);
                 HostDiagnostics.record(list, DiagnosticEvent.WX_CHAT_OPTION);
             } else {

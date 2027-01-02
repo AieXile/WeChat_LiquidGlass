@@ -40,6 +40,7 @@ final class LiquidGlassInstaller {
     private static final long REVEAL_TIMEOUT_MS = 8000;
     private static final long TAB_ROW_EMPTY_GIVE_UP_MS = 2000;
     private static int sBarHeight;
+    private static int sBarNavigationReserve;
     private static boolean sBlurRelit;
     private static DropletDragController sDrag;
     private static float sDropletBaseY;
@@ -209,6 +210,7 @@ final class LiquidGlassInstaller {
         sTabStructureRefreshPosted = false;
         sTabRowEmptySinceMs = 0L;
         sBarHeight = 0;
+        sBarNavigationReserve = 0;
         sBlurLayerRef = new WeakReference<>(null);
         sHairlineRef = new WeakReference<>(null);
         sNavBgRef = new WeakReference<>(null);
@@ -243,7 +245,6 @@ final class LiquidGlassInstaller {
         ViewGroup.LayoutParams layoutParams = viewGroup.getLayoutParams();
         Context context = viewGroup.getContext();
         float f = context.getResources().getDisplayMetrics().density;
-        int iRound = Math.round(GlassConfig.barOffsetDp * f);
         int iRememberNavigationInset = rememberNavigationInset(viewGroup2);
         LiquidGlassHostLayout liquidGlassHostLayout = new LiquidGlassHostLayout(context, viewGroupFindBackdrop, viewGroup);
         int paddingBottom = viewGroup.getPaddingBottom();
@@ -255,7 +256,7 @@ final class LiquidGlassInstaller {
         int iShadowPad = liquidGlassHostLayout.shadowPad();
         TabGeometrySnapshot tabGeometrySnapshot = new TabGeometrySnapshot(viewGroup, viewGroupFindTabRow);
         FrameLayout.LayoutParams layoutParams2 = new FrameLayout.LayoutParams(-1, -2, 81);
-        int i = iRound - iShadowPad;
+        int i = TabGeometry.homeBottomMargin(GlassConfig.barOffsetDp,f,iShadowPad,0);
         layoutParams2.bottomMargin = i;
         FrameLayout.LayoutParams layoutParams3 = new FrameLayout.LayoutParams(-1, iContentBarHeight > 0 ? iContentBarHeight : -2, 55);
         layoutParams3.topMargin = Math.round(2.0f * f);
@@ -279,6 +280,7 @@ final class LiquidGlassInstaller {
                 sTabStructureRefreshPosted = false;
                 sPagerRef = new WeakReference<>(viewGroupFindBackdrop);
                 sBarHeight = iContentBarHeight;
+                sBarNavigationReserve = 0;
                 sLastIndex = -1;
                 try {
                     hideOwnBlurLayers(viewGroup2, viewGroup);
@@ -289,7 +291,8 @@ final class LiquidGlassInstaller {
                     LiquidGlassModule.logErr("could not remove all stock tab chrome", th);
                 }
                 if (extendUnderNavBar(context) || LiquidGlassModule.app() == HostApp.QQ) {
-                    layoutParams2.bottomMargin = i + iRememberNavigationInset;
+                    sBarNavigationReserve = iRememberNavigationInset;
+                    layoutParams2.bottomMargin = TabGeometry.homeBottomMargin(GlassConfig.barOffsetDp,f,iShadowPad,sBarNavigationReserve);
                     liquidGlassHostLayout.setLayoutParams(layoutParams2);
                     liquidGlassHostLayout.post(new LiquidGlassInstaller$$ExternalSyntheticLambda10(liquidGlassHostLayout));
                 }
@@ -1641,7 +1644,9 @@ final class LiquidGlassInstaller {
         ViewGroup.LayoutParams layoutParams = liquidGlassHostLayout.getLayoutParams();
         if (layoutParams instanceof FrameLayout.LayoutParams) {
             FrameLayout.LayoutParams layoutParams2 = (FrameLayout.LayoutParams) layoutParams;
-            int iRound = (Math.round(liquidGlassHostLayout.getResources().getDisplayMetrics().density * GlassConfig.barOffsetDp) - liquidGlassHostLayout.shadowPad()) + Math.max(0, i);
+            if(liquidGlassHostLayout==sHostRef.get())sBarNavigationReserve=Math.max(0,i);
+            int iRound=TabGeometry.homeBottomMargin(GlassConfig.barOffsetDp,
+                    liquidGlassHostLayout.getResources().getDisplayMetrics().density,liquidGlassHostLayout.shadowPad(),i);
             if (layoutParams2.bottomMargin == iRound) {
                 return;
             }
@@ -1649,6 +1654,17 @@ final class LiquidGlassInstaller {
             liquidGlassHostLayout.setLayoutParams(layoutParams2);
             LiquidGlassModule.log(4, "pill bottom anchor refreshed: inset=" + i + " margin=" + iRound);
         }
+    }
+
+    static void refreshBarOffset(){
+        LiquidGlassHostLayout host=sHostRef.get();
+        if(host==null||!host.isAttachedToWindow())return;
+        int inset=LiquidGlassModule.app()==HostApp.QQ?rememberNavigationInset(host):sBarNavigationReserve;
+        syncHostBottomInset(host,inset);
+        host.postInvalidateOnAnimation();
+        // Recompute scroll/pager clearance after the host uses its new margin.
+        // Other native animation and indicator coordinates are untouched.
+        sPageExtent.request();
     }
 
     static void invalidateAppearance() {

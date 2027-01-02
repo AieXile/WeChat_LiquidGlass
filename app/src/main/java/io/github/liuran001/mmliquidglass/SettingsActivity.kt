@@ -41,6 +41,8 @@ open class SettingsActivity : ComponentActivity() {
         private set
     internal var scopedTargets by mutableStateOf<Set<String>>(emptySet())
         private set
+    internal var staleTargets by mutableStateOf<Set<String>>(emptySet())
+        private set
     internal var wxCapability by mutableStateOf<CapabilityStore.Snapshot?>(null)
         private set
     internal var qqCapability by mutableStateOf<CapabilityStore.Snapshot?>(null)
@@ -254,6 +256,7 @@ open class SettingsActivity : ComponentActivity() {
         frameworkConnected=service!=null&&frameworkReadable
         scopeKnown=frameworkConnected&&actualScope!=null
         scopedTargets=if(scopeKnown)actualScope.orEmpty() else emptySet()
+        staleTargets=if(scopeKnown)staleProcesses else emptySet()
         refreshCapabilities()
         if (!aboutOnly && frameworkScope == "尚未勾选应用")
             recordFrameworkFailure("$frameworkName · $frameworkScope")
@@ -267,6 +270,8 @@ open class SettingsActivity : ComponentActivity() {
     private fun refreshCapabilities(){
         wxCapability=CapabilityStore.snapshot(this,HostApp.WECHAT.pkg)
         qqCapability=CapabilityStore.snapshot(this,HostApp.QQ.pkg)
+        ModuleReload.observed(HostApp.WECHAT.pkg, wxCapability)
+        ModuleReload.observed(HostApp.QQ.pkg, qqCapability)
     }
 
     internal fun gate(qq:Boolean,chat:Boolean):CapabilityGate.State{
@@ -284,11 +289,18 @@ open class SettingsActivity : ComponentActivity() {
         return gate(qq,false)==CapabilityGate.State.READY ||
             (qq&&gate(true,true)==CapabilityGate.State.READY)
     }
+    internal fun canOffset(qq:Boolean):Boolean{
+        val state=if(qq)qqAppearance else wxAppearance
+        return state?.knownOffset==true&&gate(qq,false)==CapabilityGate.State.READY
+    }
     internal fun setAppearance(qq: Boolean, key: String, value: Any, onSaved: () -> Unit = {}) {
         val eligible=when(key){
             "floating_tabs"->gate(qq,false)==CapabilityGate.State.READY
             "floating_chat"->gate(qq,true)==CapabilityGate.State.READY
+            GlassConfig.TITLE_CAPSULE->gate(qq,true)==CapabilityGate.State.READY &&
+                (if(qq)qqAppearance else wxAppearance)?.knownTitle==true
             "tab_color"->canColor(qq)
+            GlassConfig.HOME_BAR_OFFSET->canOffset(qq)
             else->false
         }
         if(!eligible){toast("目标控件尚未识别或框架已断开");return}
@@ -395,6 +407,25 @@ open class SettingsActivity : ComponentActivity() {
         catch (_: android.content.ActivityNotFoundException) { copy(url, "网址") }
     }
 
+    internal fun reloadTarget(qq: Boolean) {
+        val bound = service ?: return
+        val pkg = if (qq) HostApp.QQ.pkg else HostApp.WECHAT.pkg
+        if (!scopeKnown || pkg !in scopedTargets) return
+        val cap = CapabilityStore.snapshot(this, pkg)
+        if (!cap.installed) return
+        val intent = runCatching { packageManager.getLaunchIntentForPackage(pkg) }.getOrNull()
+            ?: return toast("无法打开目标应用")
+        val component = intent.component ?: return toast("无法确定目标应用入口")
+        ModuleReload.request(applicationContext, pkg, bound, component)
+    }
+
+    internal fun openTargetSettings(qq: Boolean) {
+        val pkg = if (qq) HostApp.QQ.pkg else HostApp.WECHAT.pkg
+        try {
+            startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", pkg, null)))
+        } catch (_: RuntimeException) { toast("无法打开应用信息，请在系统设置中手动操作") }
+    }
+
     internal fun openTarget(qq:Boolean){
         val pkg=if(qq)HostApp.QQ.pkg else HostApp.WECHAT.pkg
         val launch=runCatching{packageManager.getLaunchIntentForPackage(pkg)}.getOrNull()
@@ -424,6 +455,7 @@ open class SettingsActivity : ComponentActivity() {
         private var service: XposedService? = null
         private var frameworkReadable=false
         private var actualScope:Set<String>?=null
+        private var staleProcesses:Set<String> = emptySet()
         private var listening = false
         private var bridgeApp:Context?=null
         private var frameworkName = "等待框架连接"
@@ -435,6 +467,9 @@ open class SettingsActivity : ComponentActivity() {
                 try {
                     val name = "${bound.frameworkName} ${bound.frameworkVersion}"
                     val targets=try{bound.scope.toSet()}catch(_:RuntimeException){null}
+                    val stale = bridgeApp?.let { app ->
+                        if (targets.isNullOrEmpty()) emptySet() else ModuleReload.staleHosts(app, bound, targets)
+                    }.orEmpty()
                     val scopeLabel=if(targets==null)"" else when{
                         "com.tencent.mm" in targets&&"com.tencent.mobileqq" in targets->"微信、QQ 已勾选"
                         "com.tencent.mm" in targets->"已勾选微信"
@@ -447,6 +482,7 @@ open class SettingsActivity : ComponentActivity() {
                             frameworkScope=scopeLabel
                             frameworkReadable=true
                             actualScope=targets
+                            staleProcesses=stale
                             val app=bridgeApp
                             if(app!=null&&targets!=null)io.execute{
                                 BridgeVisibility.reconcile(app,targets)

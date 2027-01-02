@@ -48,6 +48,16 @@ final class WeChatLayout {
         return null;
     }
 
+    static int chatTopInset(View root, View scroll, boolean hasHeader) {
+        if (!hasHeader || android.os.Build.VERSION.SDK_INT < 31) return 0;
+        int above = scroll != null && scroll.getParent() instanceof View parent ? Math.max(0, parent.getTop()) : 0;
+        if (root != null && root.getTop() > 0) {
+            int[] pos = new int[2]; root.getLocationInWindow(pos);
+            above += Math.max(0, pos[1]);
+        }
+        return above;
+    }
+
     static View unique(View root, String className) {
         View[] match = new View[1];
         return collect(root, className, match) ? match[0] : null;

@@ -25,6 +25,7 @@ final class QQChatHeader {
     private TextView limited;
     private int nativeMax, appliedMax;
     final RectF back = new RectF(), actions = new RectF();
+    final ChatTitleCapsule capsule = new ChatTitleCapsule();
     private final RectF next = new RectF();
 
     QQChatHeader(ViewGroup bar, float dp) {
@@ -57,6 +58,9 @@ final class QQChatHeader {
             }
         }
         centerTitle();
+        changed |= capsule.finish(back, actions, bar.getHeight(), dp);
+        float dy = capsule.contentShiftY();
+        for (Shift shift : shifts) shift.applyY(dy);
         return changed;
     }
 
@@ -107,7 +111,7 @@ final class QQChatHeader {
     // between the existing buttons so the extra glass is also tappable.
     private void placeButtons(float dx) {
         for (View child : members) {
-            shift(icons, child, dx);
+            shiftFor(icons, child).apply(dx);
             if (delegate == null || !child.isClickable()) continue;
             hit.set(next);
             for (View other : members) {
@@ -121,6 +125,7 @@ final class QQChatHeader {
     }
 
     private void centerTitle() {
+        capsule.begin();
         for (Shift shift : shifts) shift.used = false;
         View name = null, status = null;
         float left = Float.MAX_VALUE, right = 0;
@@ -135,18 +140,29 @@ final class QQChatHeader {
             right = Math.max(right, child.getRight());
         }
         if (name != null && !back.isEmpty() && !actions.isEmpty()) {
-            float safeLeft = Math.min(back.right, actions.right) + 4 * dp;
-            float safeRight = Math.max(back.left, actions.left) - 4 * dp;
+            boolean wrap = GlassConfig.titleCapsule && name instanceof TextView text && text.length() > 0;
+            float inset = (wrap ? 18 : 4) * dp;
+            float safeLeft = Math.min(back.right, actions.right) + inset;
+            float safeRight = Math.max(back.left, actions.left) - inset;
             limitName(name, ChatHeaderGeometry.nameWidth(bar.getWidth(), safeLeft, safeRight,
                     right - left - name.getWidth()));
             float delta = ChatHeaderGeometry.titleShift(bar.getWidth(), left, right, safeLeft, safeRight);
             for (int i = 0; i < bar.getChildCount(); i++) {
                 View v = bar.getChildAt(i);
-                if (visible(v) && decoration(v.getClass().getName())) shift(shifts, v, delta);
+                if (visible(v) && decoration(v.getClass().getName())) {
+                    shiftFor(shifts, v).apply(delta);
+                }
             }
             if (status != null) {
-                shift(shifts, status, ChatHeaderGeometry.titleShift(bar.getWidth(),
-                        status.getLeft(), status.getRight(), safeLeft, safeRight));
+                shiftFor(shifts, status).fitStatus(wrap, bar.getWidth(), safeLeft, safeRight);
+            }
+            // Measure the native positions before our last vertical correction.
+            // A single translation preserves the gap between name and status.
+            if (wrap) for (Shift shift : shifts) {
+                if (!shift.used) continue;
+                float y = shift.view.getTop() + shift.baseY;
+                if (shift.view == status) capsule.includeStatusAt(status, y);
+                else capsule.includeAt(shift.view, shift.view.getX(), y);
             }
         } else restoreWidth();
         for (int i = shifts.size() - 1; i >= 0; i--) {
@@ -181,16 +197,13 @@ final class QQChatHeader {
         return NAME.equals(type) || MEDAL.equals(type);
     }
 
-    private static void shift(ArrayList<Shift> shifts, View v, float dx) {
+    private static Shift shiftFor(ArrayList<Shift> shifts, View v) {
         for (Shift shift : shifts) {
-            if (shift.view == v) {
-                shift.apply(dx);
-                return;
-            }
+            if (shift.view == v) return shift;
         }
         Shift entry = new Shift(v);
         shifts.add(entry);
-        entry.apply(dx);
+        return entry;
     }
 
     void restore() {
@@ -211,20 +224,45 @@ final class QQChatHeader {
 
     private static final class Shift {
         final View view;
-        float base, applied;
+        float base, applied, baseY, appliedY;
+        float nativeScaleX, nativeScaleY, appliedScaleX, appliedScaleY;
+        boolean scaled;
         boolean used;
         Shift(View view) {
             this.view = view;
             base = applied = view.getTranslationX();
+            baseY = appliedY = view.getTranslationY();
         }
         void apply(float dx) {
             used = true;
             if (view.getTranslationX() != applied) base = view.getTranslationX();
+            if (view.getTranslationY() != appliedY) baseY = appliedY = view.getTranslationY();
             applied = dx;
             if (view.getTranslationX() != applied) view.setTranslationX(applied);
         }
+        void fitStatus(boolean wrap, float width, float safeLeft, float safeRight) {
+            if (!scaled || view.getScaleX() != appliedScaleX) nativeScaleX = view.getScaleX();
+            if (!scaled || view.getScaleY() != appliedScaleY) nativeScaleY = view.getScaleY();
+            float factor = wrap ? ChatHeaderGeometry.statusScale(width, safeLeft, safeRight,
+                    view.getWidth() * nativeScaleX) : 1f;
+            scaled = factor < 1f;
+            appliedScaleX = nativeScaleX * factor;
+            appliedScaleY = nativeScaleY * factor;
+            if (view.getScaleX() != appliedScaleX) view.setScaleX(appliedScaleX);
+            if (view.getScaleY() != appliedScaleY) view.setScaleY(appliedScaleY);
+            float left = view.getLeft() + (wrap ? (1 - appliedScaleX) * view.getPivotX() : 0);
+            float right = wrap ? left + appliedScaleX * view.getWidth() : view.getRight();
+            apply(ChatHeaderGeometry.titleShift(width, left, right, safeLeft, safeRight));
+        }
+        void applyY(float dy) {
+            appliedY = baseY + dy;
+            if (view.getTranslationY() != appliedY) view.setTranslationY(appliedY);
+        }
         void restore() {
+            if (scaled && view.getScaleX() == appliedScaleX) view.setScaleX(nativeScaleX);
+            if (scaled && view.getScaleY() == appliedScaleY) view.setScaleY(nativeScaleY);
             if (view.getTranslationX() == applied) view.setTranslationX(base);
+            if (appliedY != baseY && view.getTranslationY() == appliedY) view.setTranslationY(baseY);
         }
     }
 }

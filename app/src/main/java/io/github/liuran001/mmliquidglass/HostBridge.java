@@ -18,7 +18,7 @@ final class HostBridge {
     private static final String CONNECT = BuildConfig.APPLICATION_ID + ".CONNECT_V1";
     private static final String PERMISSION = BuildConfig.APPLICATION_ID + ".permission.DIAGNOSTIC_READ";
     private static final AtomicReference<IHostBridge> remote = new AtomicReference<>();
-    private static boolean listening;
+    private static BroadcastReceiver listener;
 
     private HostBridge() {}
 
@@ -43,7 +43,7 @@ final class HostBridge {
 
     // Host process. Install once per application, independent of enabled features.
     static synchronized void listen(Context app) {
-        if (listening || app == null || !AppearanceProtocol.host(app.getPackageName())) return;
+        if (listener != null || app == null || !AppearanceProtocol.host(app.getPackageName())) return;
         BroadcastReceiver receiver = new BroadcastReceiver() {
             @Override public void onReceive(Context context, Intent intent) {
                 if (!CONNECT.equals(intent.getAction()) || !app.getPackageName().equals(intent.getPackage())) return;
@@ -58,10 +58,18 @@ final class HostBridge {
         try {
             IntentFilter filter = new IntentFilter(CONNECT);
             ContextCompat.registerReceiver(app, receiver, filter, PERMISSION, null, ContextCompat.RECEIVER_EXPORTED);
-            listening = true;
+            listener = receiver;
         } catch (RuntimeException denied) {
             Log.w("LiquidGlass", "Host listener unavailable: " + denied.getClass().getSimpleName());
         }
+    }
+
+    static synchronized void stopListening(Context app) {
+        if (listener != null) {
+            app.unregisterReceiver(listener);
+            listener = null;
+        }
+        remote.set(null);
     }
 
     // Called exclusively on the existing host workers. Never retry a rejected request

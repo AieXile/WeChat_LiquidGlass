@@ -174,6 +174,30 @@ final class QQChatLayout<V> {
                 || (hiddenBars == 1 && tree.visible(hiddenTools));
     }
 
+    // 17260 / 17600 simple UI can start with a normal editor, but a GONE
+    // strip containing all five native buttons. Require the same control layer.
+    V initialShortcutBar() {
+        if (!canStyleTitle() || compactRow || editor == null || send == null || !tree.visible(send)
+                || editors != 1 || bars != 0 || hiddenBars != 1 || plus != null || toolParent == null
+                || !tree.type(toolParent).contains(".thirdLevel.")) return null;
+        int images = 0;
+        for (int i = 0; i < tree.count(hiddenTools); i++) {
+            V child = tree.child(hiddenTools, i);
+            if (tree.visible(child) && "android.widget.ImageView".equals(tree.type(child))) images++;
+        }
+        if (images < 3) return null;
+        for (int i = 0; i < tree.count(toolParent); i++) {
+            V wrap = tree.child(toolParent, i);
+            if (!tree.visible(wrap)) continue;
+            V inner = onlyChild(wrap, INPUT_WRAP);
+            if (inner == null || !LINEAR.equals(tree.type(inner))) continue;
+            for (int j = 0; j < tree.count(inner); j++) {
+                if (tree.child(inner, j) == row) return hiddenTools;
+            }
+        }
+        return null;
+    }
+
     String summary() {
         return "输入候选=" + editors + " 行=" + (row == null ? "未匹配" : muteLabel != null ? "禁言提示"
                 : compactRow ? "LinearLayout" : "ConstraintLayout")

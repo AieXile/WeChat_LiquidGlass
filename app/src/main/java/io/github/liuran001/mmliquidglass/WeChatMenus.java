@@ -76,20 +76,15 @@ final class WeChatMenus implements View.OnAttachStateChangeListener, ViewTreeObs
         if (row == null) return !chat && GlassConfig.floatingTabs && styleConversation();
         if (!(row.getParent() instanceof ViewGroup)) return false;
         if (chat ? !GlassConfig.floatingChat : !GlassConfig.floatingTabs) return false;
-        ViewGroup card = chat ? (ViewGroup) grid : (ViewGroup) row.getParent();
-        if (!chat && card.getChildCount() != 4) return false;
+        int label = WeChatLayout.id(content, "obc");
+        int icon = WeChatLayout.id(content, "h5n");
+        if (!chat) return styleHome(row.getId(), label, icon, WeChatLayout.id(content, "d21"));
+        ViewGroup card = (ViewGroup) grid;
         if (card.getWidth() <= 0 || card.getHeight() <= 0) return false;
         ArrayList<View> items = new ArrayList<>();
         collect(card, row.getId(), items);
-        if (items.size() < (chat ? 1 : 4) || items.size() > 20) return false;
-        int label = WeChatLayout.id(content, "obc");
-        int icon = WeChatLayout.id(content, "h5n");
-        int divider = WeChatLayout.id(content, "d21");
+        if (items.isEmpty() || items.size() > 20) return false;
         for (View item : items) {
-            // Obfuscated popup adapter names change. Verify the direct rows
-            // against the home menu layout before styling an unknown adapter.
-            if (!chat && !card.getClass().getSimpleName().equals("z3")
-                    && (item.getParent() != card || !(item.findViewById(divider) instanceof ImageView))) return false;
             if (!(item.findViewById(label) instanceof TextView)
                     || !(item.findViewById(icon) instanceof ImageView)) return false;
         }
@@ -100,7 +95,7 @@ final class WeChatMenus implements View.OnAttachStateChangeListener, ViewTreeObs
         // two labels can live outside cg7 and have different resource ids.
         IdentityHashMap<View, Boolean> styled = new IdentityHashMap<>();
         ViewTreeObserver.OnPreDrawListener refresh = () -> {
-            if (chat) tintGrid(card, row.getId(), label, dark, false);
+            tintGrid(card, row.getId(), label, dark, false);
             items.clear();
             collect(card, row.getId(), items);
             for (int i = 0; i < items.size(); i++) {
@@ -110,35 +105,171 @@ final class WeChatMenus implements View.OnAttachStateChangeListener, ViewTreeObs
                 TextView text = (TextView) title;
                 if (!styled.containsKey(item)) {
                     styled.put(item, true);
-                    styleItem(item, text, chat, dark, dp);
-                    if (!chat) hide(item.findViewById(divider));
-                }
-                if (!chat) {
-                    int color = ink(text, false, dark);
-                    applyText(text, color);
-                    View image = item.findViewById(icon);
-                    if (image instanceof ImageView) applyIcon((ImageView) image, color);
+                    styleItem(item, text, true, dark, dp);
                 }
             }
             return true;
         };
         observe(card, refresh);
-        if (chat) {
-            hide(content.findViewById(WeChatLayout.id(content, "co5")));
-            hide(content.findViewById(WeChatLayout.id(content, "co6")));
-            hide(card.findViewById(WeChatLayout.id(content, "jgn")));
-            // The second divider changes id in every build from 3080 to 3240.
-            if (card.getChildCount() == 5 && card.getChildAt(1).getId() == WeChatLayout.id(card, "jgn")
-                    && card.getChildAt(2).getId() == WeChatLayout.id(card, "jh5")
-                    && card.getChildAt(3).getClass() == View.class
-                    && card.getChildAt(4) instanceof android.widget.LinearLayout) {
-                hide(card.getChildAt(3));
-            }
-        } else if (card.getParent() instanceof View) {
-            background((View) card.getParent(), null);
+        hide(content.findViewById(WeChatLayout.id(content, "co5")));
+        hide(content.findViewById(WeChatLayout.id(content, "co6")));
+        hide(card.findViewById(WeChatLayout.id(content, "jgn")));
+        // The second divider changes id in every build from 3080 to 3240.
+        if (card.getChildCount() == 5 && card.getChildAt(1).getId() == WeChatLayout.id(card, "jgn")
+                && card.getChildAt(2).getId() == WeChatLayout.id(card, "jh5")
+                && card.getChildAt(3).getClass() == View.class
+                && card.getChildAt(4) instanceof android.widget.LinearLayout) {
+            hide(card.getChildAt(3));
         }
 
         return surface(card, dark, dp);
+    }
+
+    private boolean styleHome(int rowId, int label, int icon, int divider) {
+        // Other modules can prepend a row, sometimes even reusing m7g. Find
+        // the original group by its four native children, not the first hit.
+        ArrayList<View> candidates = new ArrayList<>();
+        collect(content, rowId, candidates);
+        if (candidates.size() < 4 || candidates.size() > 20) return false;
+        ViewGroup list = null;
+        View sample = null;
+        IdentityHashMap<ViewGroup, Integer> counts = new IdentityHashMap<>();
+        for (View item : candidates) {
+            if (item == content || !(item.getParent() instanceof ViewGroup parent)
+                    || !(item.findViewById(label) instanceof TextView)
+                    || !(item.findViewById(icon) instanceof ImageView)) continue;
+            if (!parent.getClass().getSimpleName().equals("z3")
+                    && !(item.findViewById(divider) instanceof ImageView)) continue;
+            if (counts.merge(parent, 1, Integer::sum) == 4) {
+                if (list != null) return false;
+                list = parent;
+                sample = item;
+            }
+        }
+        if (list == null || list.getWidth() <= 0 || sample.getHeight() <= 0) return false;
+
+        ArrayList<HomeRow> rows = new ArrayList<>();
+        ViewGroup card = list;
+        // Look for rows alongside the original group as well as inside it.
+        // Stop at the popup content so we never style the window decor.
+        View branch = null;
+        for (ViewGroup group = list; ; group = (ViewGroup) group.getParent()) {
+            for (int i = 0; i < group.getChildCount(); i++) {
+                View item = group.getChildAt(i);
+                if (item == branch || item.getVisibility() != View.VISIBLE) continue;
+                HomeRow row = new HomeRow(group, i);
+                if (item.getId() == rowId && item.findViewById(label) instanceof TextView title
+                        && item.findViewById(icon) instanceof ImageView image) {
+                    row.nativeRow = true;
+                    row.title = title;
+                    row.icon = image;
+                } else if (item.getWidth() < sample.getWidth() * .7f
+                        || item.getHeight() < sample.getHeight() * .5f
+                        || item.getHeight() > sample.getHeight() * 1.5f
+                        || !row.scan(item, divider) || row.title == null) continue;
+                rows.add(row);
+                card = group;
+            }
+            if (group == content) break;
+            branch = group;
+        }
+        if (rows.size() < 4 || rows.size() > 20 || card.getWidth() <= 0 || card.getHeight() <= 0) return false;
+
+        // A nine-patch on an outer wrapper can still show through the corners.
+        for (View v = list; ; v = (View) v.getParent()) {
+            if (v != card && v.getBackground() != null) background(v, null);
+            if (v == content) break;
+        }
+        if (content.getParent() instanceof View frame && frame.getBackground() != null
+                && frame.getBackground() == popup.getBackground()) background(frame, null);
+        boolean dark = WeChatLayout.night(content);
+        float dp = card.getResources().getDisplayMetrics().density;
+        int color = ink(false, dark);
+        // A module may insert its shortcut on the next layout. Only rebuild
+        // the surface when the menu changes, never on ordinary draw frames.
+        ViewGroup nativeList = list;
+        int childCount = list.getChildCount();
+        int height = content.getHeight();
+        observe(card, () -> {
+            if (content.getHeight() != height || nativeList.getChildCount() != childCount) {
+                restore();
+                return new WeChatMenus(popup, content, host).onPreDraw();
+            }
+            for (HomeRow row : rows) {
+                // WeChat can replace the four rows during layout without
+                // changing the popup's height or child count.
+                View item = row.parent.getChildAt(row.index);
+                if (row.nativeRow && item != null && item.getId() == rowId
+                        && item.findViewById(label) instanceof TextView title
+                        && item.findViewById(icon) instanceof ImageView image) {
+                    row.item = item;
+                    row.title = title;
+                    row.icon = image;
+                } else if (row.nativeRow || item != row.item) {
+                    restore();
+                    return new WeChatMenus(popup, content, host).onPreDraw();
+                }
+                if (row.styled != item) {
+                    styleHomeItem(row, divider, dark, dp, color);
+                    row.styled = item;
+                }
+                applyText(row.title, color);
+                if (row.icon != null) applyIcon(row.icon, color);
+            }
+            return true;
+        });
+        return surface(card, dark, dp);
+    }
+
+    private void styleHomeItem(HomeRow row, int divider, boolean dark, float dp, int color) {
+        // Keep the pressed state on the click target inside a wrapped shortcut.
+        View target = row.item;
+        for (View v = row.title; v != row.item; v = (View) v.getParent()) {
+            if (v.getWidth() < row.item.getWidth() * .8f || v.getHeight() < row.item.getHeight() * .8f) continue;
+            if (v.isClickable()) target = v;
+            if (v.getBackground() != null) background(v, null);
+        }
+        if (target != row.item && row.item.getBackground() != null) background(row.item, null);
+        styleItem(target, row.title, false, dark, dp);
+        hide(row.item.findViewById(divider));
+        if (row.icon == null) {
+            TextView title = row.title;
+            ColorStateList old = title.getCompoundDrawableTintList();
+            undo.add(() -> title.setCompoundDrawableTintList(old));
+            title.setCompoundDrawableTintList(ColorStateList.valueOf(color));
+        }
+    }
+
+    private static final class HomeRow {
+        final ViewGroup parent;
+        final int index;
+        View item, styled;
+        boolean nativeRow;
+        TextView title;
+        ImageView icon;
+
+        HomeRow(ViewGroup parent, int index) {
+            this.parent = parent;
+            this.index = index;
+            item = parent.getChildAt(index);
+        }
+
+        // An injected row has no stable resource IDs or localized label.
+        boolean scan(View view, int divider) {
+            if (view.getVisibility() != View.VISIBLE || view.getId() == divider) return true;
+            if (view instanceof TextView text && text.length() > 0) {
+                if (title != null) return false;
+                title = text;
+            } else if (view instanceof ImageView image && image.getHeight() > item.getHeight() / 10) {
+                if (icon != null) return false;
+                icon = image;
+            } else if (view instanceof ViewGroup group) {
+                for (int i = 0; i < group.getChildCount(); i++) {
+                    if (!scan(group.getChildAt(i), divider)) return false;
+                }
+            }
+            return true;
+        }
     }
 
     private void observe(View card, ViewTreeObserver.OnPreDrawListener refresh) {
@@ -168,7 +299,7 @@ final class WeChatMenus implements View.OnAttachStateChangeListener, ViewTreeObs
         background(wrapper, null);
         for (int i = 0; i < list.getChildCount(); i++) {
             TextView item = (TextView) list.getChildAt(i);
-            applyText(item, ink(item, true, dark));
+            applyText(item, ink(delete(item.getText()), dark));
         }
         return surface(list, dark, dp);
     }
@@ -219,8 +350,8 @@ final class WeChatMenus implements View.OnAttachStateChangeListener, ViewTreeObs
                 || "Delete".contentEquals(text) || "删除该聊天".contentEquals(text);
     }
 
-    private static int ink(TextView title, boolean chat, boolean dark) {
-        return chat && delete(title.getText()) ? (dark ? 0xffff9fa5 : 0xffbd1e32)
+    private static int ink(boolean destructive, boolean dark) {
+        return destructive ? (dark ? 0xffff9fa5 : 0xffbd1e32)
                 : (dark ? 0xfff5f5f7 : 0xff16171b);
     }
 
@@ -230,7 +361,7 @@ final class WeChatMenus implements View.OnAttachStateChangeListener, ViewTreeObs
             View title = view.findViewById(labelId);
             destructive = title instanceof TextView && delete(((TextView) title).getText());
         }
-        int color = destructive ? (dark ? 0xffff9fa5 : 0xffbd1e32) : (dark ? 0xfff5f5f7 : 0xff16171b);
+        int color = ink(destructive, dark);
         if (view instanceof TextView) {
             if (view.getId() != labelId && !destructive) color = dark ? 0xffccd0db : 0xff444956;
             applyText((TextView) view, color);
@@ -317,7 +448,8 @@ final class WeChatMenus implements View.OnAttachStateChangeListener, ViewTreeObs
                 tint = ColorStateList.valueOf(color);
                 paint.setColorFilter(new PorterDuffColorFilter(color, PorterDuff.Mode.SRC_IN));
             }
-            boolean rebound = changed || drawable != view.getDrawable();
+            boolean rebound = changed || drawable != view.getDrawable()
+                    || !tint.equals(view.getImageTintList()) || view.getImageTintMode() != PorterDuff.Mode.SRC_IN;
             // WeImageView installs its own white tint during its first draw.
             // Let that pass finish, then correct once without a redraw loop.
             if (rebound || settling) {

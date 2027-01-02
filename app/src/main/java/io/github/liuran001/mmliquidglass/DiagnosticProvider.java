@@ -28,8 +28,10 @@ public final class DiagnosticProvider extends ContentProvider {
         if (app == null) return null;
         boolean legacy = CapabilityStore.LEGACY_OBSERVE.equals(method);
         boolean observe = legacy || CapabilityStore.OBSERVE.equals(method);
-        boolean sync = AppearanceStore.SYNC.equals(method);
-        boolean ackConfig = AppearanceStore.ACK.equals(method);
+        boolean legacySync = AppearanceStore.LEGACY_SYNC.equals(method);
+        boolean legacyAck = AppearanceStore.LEGACY_ACK.equals(method);
+        boolean sync = AppearanceStore.SYNC.equals(method) || legacySync;
+        boolean ackConfig = AppearanceStore.ACK.equals(method) || legacyAck;
         String reportedBuild = null;
         Bundle checked = null;
         try {
@@ -42,7 +44,10 @@ public final class DiagnosticProvider extends ContentProvider {
                         checked.putString("host", data.getString("host"));
                         checked.putString("generation", data.getString("generation"));
                     }
-                } else if (sync ? !AppearanceStore.validSync(data) : !AppearanceStore.validAck(data)) {
+                } else if (sync ? (!AppearanceStore.validSync(data)
+                        || (legacySync && !AppearanceProtocol.validLegacySyncSize(data.size())))
+                        : (!AppearanceStore.validAck(data) || (legacyAck &&
+                        (data.containsKey("v"+AppearanceProtocol.OFFSET)||data.containsKey("r"+AppearanceProtocol.OFFSET))))) {
                     return null;
                 }
             } else {

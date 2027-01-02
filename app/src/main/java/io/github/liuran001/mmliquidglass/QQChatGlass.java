@@ -32,6 +32,7 @@ final class QQChatGlass extends Drawable {
         if (Build.VERSION.SDK_INT >= 31 && shadows != null) {
             shadows.add(bar, primary.glass, true);
             shadows.add(bar, secondary.glass, true);
+            shadows.add(bar, header.capsule.bounds, true);
         }
         edge = Build.VERSION.SDK_INT >= 31 && bar.getParent() instanceof View
                 ? new ScrollEdge(bar, views.wallpaper, (ViewGroup) views.messages, dp, (View) bar.getParent()) : null;
@@ -64,6 +65,7 @@ final class QQChatGlass extends Drawable {
                         views.page + (sampledSwipe ? "已按消息横移取样" : "当前取样区无横移"));
             }
         }
+        header.capsule.draw(renderer, c, source, inset, dark);
         drawGroup(c, primary, 0, source, inset);
         drawGroup(c, secondary, 1, source, inset);
         if (!reported && !header.back.isEmpty() && !header.actions.isEmpty()) {

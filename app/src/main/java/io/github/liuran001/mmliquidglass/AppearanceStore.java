@@ -11,7 +11,8 @@ import android.net.Uri;
  * provider to their own authenticated package. No other application receives this preference file.
  */
 final class AppearanceStore {
-    static final String SYNC = "appearance_sync_v1", ACK = "appearance_ack_v1";
+    static final String SYNC = "appearance_sync_v2", ACK = "appearance_ack_v2";
+    static final String LEGACY_SYNC = "appearance_sync_v1", LEGACY_ACK = "appearance_ack_v1";
     static final Uri URI = Uri.parse("content://" + BuildConfig.APPLICATION_ID + ".diagnostics");
     private static final String FILE = "appearance_bridge_v1";
     private AppearanceStore() {}
@@ -43,25 +44,32 @@ final class AppearanceStore {
     }
 
     static final class Snapshot {
-        final boolean tabs, chat, initialized, pending, knownTabs, knownChat, knownColor;
-        final int color;
+        final boolean tabs, chat, titleCapsule, initialized, pending, knownTabs, knownChat, knownColor, knownTitle, knownOffset;
+        final int color, offsetDp;
         Snapshot(boolean tabs, boolean chat, int color, boolean initialized, boolean pending,
-                 boolean knownTabs, boolean knownChat, boolean knownColor) {
+                 boolean knownTabs, boolean knownChat, boolean knownColor, boolean titleCapsule, boolean knownTitle,
+                 int offsetDp, boolean knownOffset) {
             this.tabs=tabs;this.chat=chat;this.color=color;this.initialized=initialized;this.pending=pending;
             this.knownTabs=knownTabs;this.knownChat=knownChat;this.knownColor=knownColor;
+            this.titleCapsule=titleCapsule;this.knownTitle=knownTitle;
+            this.offsetDp=AppearanceProtocol.validOffset(offsetDp)?offsetDp:AppearanceProtocol.OFFSET_DEFAULT_DP;
+            this.knownOffset=knownOffset;
         }
     }
     static synchronized Snapshot snapshot(Context c, String pkg) {
         if (!AppearanceProtocol.host(pkg)) throw new IllegalArgumentException("Unknown host");
         SharedPreferences p=prefs(c);
-        String k0=base(pkg,0), k1=base(pkg,1), k2=base(pkg,2);
+        String k0=base(pkg,0), k1=base(pkg,1), k2=base(pkg,2), title=base(pkg,AppearanceProtocol.TITLE);
         boolean pending=false;
         for (int i=0;i<AppearanceProtocol.COUNT;i++) {
             String k=base(pkg,i);
             if (p.contains(k) && p.getLong(k+".rev",0)!=p.getLong(k+".ack",0)) pending=true;
         }
         return new Snapshot(p.getBoolean(k0,true), p.getBoolean(k1,true), p.getInt(k2,0),
-                p.getBoolean(pkg+".initialized",false),pending,p.contains(k0),p.contains(k1),p.contains(k2));
+                p.getBoolean(pkg+".initialized",false),pending,p.contains(k0),p.contains(k1),p.contains(k2),
+                p.getBoolean(title,false),p.contains(title),
+                p.getInt(base(pkg,AppearanceProtocol.OFFSET),AppearanceProtocol.OFFSET_DEFAULT_DP),
+                p.contains(base(pkg,AppearanceProtocol.OFFSET)));
     }
     static synchronized boolean setDesired(Context c, String pkg, String key, Object value) {
         int i=AppearanceProtocol.index(key);
@@ -74,8 +82,9 @@ final class AppearanceStore {
         return e.commit();
     }
     static boolean validSync(Bundle input) {
-        if(input==null||input.size()!=AppearanceProtocol.COUNT*3) return false;
-        for(int i=0;i<AppearanceProtocol.COUNT;i++){
+        // A host still running 0.3.3 sends exactly three triples until it restarts.
+        if(input==null || !AppearanceProtocol.validSyncSize(input.size())) return false;
+        for(int i=0;i<input.size()/3;i++){
             if(!AppearanceProtocol.valid(i,input.get("v"+i)) || !(input.get("r"+i) instanceof Long)
                     || input.getLong("r"+i)<0 || !(input.get("d"+i) instanceof Boolean))return false;
         }
@@ -85,7 +94,7 @@ final class AppearanceStore {
     static synchronized Bundle sync(Context c,String pkg,Bundle input) {
         if (!AppearanceProtocol.host(pkg)||!validSync(input)) return null;
         SharedPreferences p=prefs(c);SharedPreferences.Editor e=p.edit();Bundle out=new Bundle();
-        for(int i=0;i<AppearanceProtocol.COUNT;i++){
+        for(int i=0;i<input.size()/3;i++){
             String k=base(pkg,i);
             Object previous=get(p,k);long previousRev=p.getLong(k+".rev",0);
             AppearanceProtocol.Merge result=AppearanceProtocol.merge(i,previous,previousRev,input.get("v"+i),

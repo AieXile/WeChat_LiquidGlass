@@ -23,7 +23,8 @@ final class Diagnostics {
         return "底栏切换 Hook " + data.getInt("hooks")
                 + "，" + (data.getInt("theme") == 32 ? "深色" : "浅色")
                 + "，底栏 " + (data.getBoolean("tabs") ? TabTint.label(data.getInt("tint")) : "关闭")
-                + "，聊天栏 " + (data.getBoolean("chat") ? "开" : "关");
+                + "，聊天栏 " + (data.getBoolean("chat") ? "开" : "关")
+                + "，名称胶囊 " + (data.getBoolean("titleCapsule") ? "开" : "关");
     }
 
     static String line(DiagnosticEvent event, android.os.Bundle data) {

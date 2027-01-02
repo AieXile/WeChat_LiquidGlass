@@ -11,8 +11,8 @@ final class MemberResolver {
     // QQ 9.2.0 lacks the field named q. Only accept a populated list of
     // actual row models, never an arbitrary list of groups or listeners.
     static List<?> settingRows(Object adapter, Class<?> row) throws ReflectiveOperationException {
-        List<?> match = null;
-        boolean ambiguous = false;
+        List<?> match = null, full = null, visible = null;
+        boolean ambiguous = false, other = false;
         for (Field field : adapter.getClass().getDeclaredFields()) {
             if (Modifier.isStatic(field.getModifiers()) || field.isSynthetic()
                     || !List.class.isAssignableFrom(field.getType())) continue;
@@ -20,22 +20,50 @@ final class MemberResolver {
             List<?> values = (List<?>) field.get(adapter);
             if (values == null || values.isEmpty() || !values.stream().allMatch(row::isInstance)) continue;
             if ("q".equals(field.getName())) return values;
+            if ("F".equals(field.getName())) full = values;
+            else if ("G".equals(field.getName())) visible = values;
+            else other = true;
             if (match != null && match != values) ambiguous = true;
             match = values;
         }
-        if (ambiguous) throw new NoSuchFieldException("ambiguous settings rows");
+        if (ambiguous) {
+            // 10970: v0(Group[]) flattens all models into F. q0() filters F
+            // into G without cloning rows. Never resubmit just the visible rows.
+            if (!other && full != null && visible != null && containsRowsInOrder(full, visible)) return full;
+            throw new NoSuchFieldException("ambiguous settings rows");
+        }
         return match;
     }
 
-    static Method simpleInputGetter(Class<?> type) throws NoSuchMethodException {
-        return uniqueGetter(type, boolean.class, false);
+    private static boolean containsRowsInOrder(List<?> full, List<?> visible) {
+        int next = 0;
+        for (Object model : full) {
+            if (model == visible.get(next) && ++next == visible.size()) return true;
+        }
+        return false;
+    }
+
+    // QQ 9.2.0 has no boolean getter. The synthetic Kotlin default bridge
+    // E(delegate, boolean, mask, marker) forwards the theme flag to D(boolean).
+    static Method simpleInputTarget(Class<?> type) throws NoSuchMethodException {
+        Method getter = findGetter(type, boolean.class, false);
+        if (getter != null) return getter;
+        Method bridge = type.getDeclaredMethod("E", type, boolean.class, int.class, Object.class);
+        Method setter = type.getDeclaredMethod("D", boolean.class);
+        if (!bridge.isSynthetic() || !Modifier.isStatic(bridge.getModifiers())
+                || bridge.getReturnType() != void.class || setter.getReturnType() != void.class
+                || !Modifier.isPrivate(setter.getModifiers()) || Modifier.isStatic(setter.getModifiers()))
+            throw new NoSuchMethodException("unexpected simple input delegate");
+        return setter;
     }
 
     static Method rowGetter(Class<?> type, Class<?> result) throws NoSuchMethodException {
-        return uniqueGetter(type, result, true);
+        Method match = findGetter(type, result, true);
+        if (match == null) throw new NoSuchMethodException("missing getter for " + result.getName());
+        return match;
     }
 
-    private static Method uniqueGetter(Class<?> type, Class<?> result, boolean requirePublic)
+    private static Method findGetter(Class<?> type, Class<?> result, boolean requirePublic)
             throws NoSuchMethodException {
         Method match = null;
         for (Method m : type.getDeclaredMethods()) {
@@ -45,7 +73,6 @@ final class MemberResolver {
             if (match != null) throw new NoSuchMethodException("multiple getters for " + result.getName());
             match = m;
         }
-        if (match == null) throw new NoSuchMethodException("missing getter for " + result.getName());
         return match;
     }
 

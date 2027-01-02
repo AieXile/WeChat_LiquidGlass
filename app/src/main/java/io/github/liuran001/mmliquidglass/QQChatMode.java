@@ -15,6 +15,19 @@ final class QQChatMode {
 
     private QQChatMode() {}
 
+    static boolean simpleTheme(ClassLoader loader) {
+        if (!ready || !GlassConfig.chatEnabled()) return false;
+        try {
+            Method theme = loader.loadClass("com.tencent.mobileqq.utils.QQTheme")
+                    .getDeclaredMethod("isNowSimpleUI");
+            return Modifier.isStatic(theme.getModifiers()) && theme.getReturnType() == boolean.class
+                    && Boolean.TRUE.equals(theme.invoke(null));
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
+            LiquidGlassModule.logErr("QQ simple theme unavailable", e);
+            return false;
+        }
+    }
+
     static String status() {
         return "双排Hook=" + selector + " 进程累计命中=" + calls + " 切换=" + changed;
     }
@@ -28,9 +41,9 @@ final class QQChatMode {
                 throw new NoSuchMethodException("onDestroy");
             loader.loadClass("com.tencent.mobileqq.aio.input.simpleui.InputSimpleUIState$UpdateSimpleUIState")
                     .getDeclaredConstructor(boolean.class);
-            Method getter = MemberResolver.simpleInputGetter(delegate);
+            Method input = MemberResolver.simpleInputTarget(delegate);
             ArrayList<Method> targets = new ArrayList<>();
-            targets.add(getter);
+            targets.add(input);
             for (String suffix : new String[]{"SimpleUIApiImpl", "SimpleUIApiNtImpl"}) {
                 Class<?> impl = loader.loadClass(API + "impl." + suffix);
                 if (!api.isAssignableFrom(impl)) throw new NoSuchMethodException("simple UI contract");
@@ -43,15 +56,22 @@ final class QQChatMode {
             }
             for (int i = 0; i < targets.size(); i++) {
                 final int bit = 1 << i;
+                boolean setter = targets.get(i).getReturnType() == void.class;
                 module.hook(targets.get(i)).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
                         .intercept(chain -> {
+                            if (setter) {
+                                if (!ready || !GlassConfig.chatEnabled()) return chain.proceed();
+                                note(bit, Boolean.TRUE.equals(chain.getArg(0)));
+                                return chain.proceed(new Object[]{false});
+                            }
                             Object original = chain.proceed();
                             if (!ready || !GlassConfig.chatEnabled()) return original;
                             note(bit, Boolean.TRUE.equals(original));
                             return false;
                         });
             }
-            selector = "simpleui.c." + getter.getName() + "()Z+" + (targets.size() - 1);
+            selector = "simpleui.c." + input.getName()
+                    + (input.getReturnType() == void.class ? "(Z)V+" : "()Z+") + (targets.size() - 1);
             ready = true;
         } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
             // Even if installation failed midway, every installed hook is still a pass-through.

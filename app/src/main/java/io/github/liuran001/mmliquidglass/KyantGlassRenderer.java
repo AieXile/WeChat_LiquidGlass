@@ -12,6 +12,7 @@ final class KyantGlassRenderer {
     private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint rim = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Path clip = new Path();
+    private final Path shadowCaster = new Path();
     private final ComposerContour contour = new ComposerContour();
     private final float[] corners = new float[8];
     private final Surface[] surfaces = new Surface[7];
@@ -45,13 +46,31 @@ final class KyantGlassRenderer {
                         contour.light[i], contour.glow[i]);
             } else {
                 drawSurface(canvas, i, kind, raw, pad, contour.bounds, 0f, night, 0f,
-                        contour.light[hot], contour.glow[hot], contour.path);
+                        contour.light[hot], contour.glow[hot], contour.path, false);
             }
         }
     }
 
     void draw(Canvas canvas, int slot, int kind, RenderNode raw, int pad, RectF rect,
               float radius, boolean night, float luminance, float[] light, float glow) {
+        drawRounded(canvas, slot, kind, raw, pad, rect, radius, night, luminance, light, glow, false);
+    }
+
+    // WeChat titles use the side buttons' rim. HEADER_BUTTON already insets
+    // the shadow caster independently of the highlight. Keep QQ as before.
+    void drawTitle(Canvas canvas, RenderNode raw, int pad, RectF rect, boolean night) {
+        drawRounded(canvas, 6, HEADER_BUTTON, raw, pad, rect, rect.height() * .5f,
+                night, 0f, null, 0f, LiquidGlassModule.app() == HostApp.QQ);
+    }
+
+    void drawServiceControl(Canvas canvas, int slot, int kind, RenderNode raw, int pad, RectF rect,
+                            boolean night, float[] light, float glow) {
+        drawRounded(canvas, slot, kind, raw, pad, rect, rect.height() * .5f, night, 0f, light, glow, true);
+    }
+
+    private void drawRounded(Canvas canvas, int slot, int kind, RenderNode raw, int pad, RectF rect,
+                             float radius, boolean night, float luminance, float[] light, float glow,
+                             boolean seamless) {
         if (rect.width() < 1 || rect.height() < 1) return;
         float w = rect.width(), h = rect.height();
         float r = Math.min(radius, Math.min(w,h) * .5f);
@@ -63,12 +82,12 @@ final class KyantGlassRenderer {
             clip.addRoundRect(0, 0, w, h, r, r, Path.Direction.CW);
         }
         drawSurface(canvas, slot, kind, raw, pad, rect, kind == BAR && r == h * .5f ? 0f : r,
-                night, luminance, light, glow, clip);
+                night, luminance, light, glow, clip, seamless);
     }
 
     private void drawSurface(Canvas canvas, int slot, int kind, RenderNode raw, int pad,
                              RectF rect, float r, boolean night, float luminance,
-                             float[] light, float glow, Path outline) {
+                             float[] light, float glow, Path outline, boolean seamless) {
         float w = rect.width(), h = rect.height();
         int save = canvas.save();
         try {
@@ -81,8 +100,20 @@ final class KyantGlassRenderer {
                         int outside = canvas.save();
                         try {
                             canvas.clipOutPath(outline);
-                            if (kind == HEADER_BUTTON) drawHeaderShadow(canvas, outline, rect);
-                            else canvas.drawPath(outline, shadow);
+                            // setShadowLayer also paints an opaque source. Its antialiased
+                            // edge can leak through the inverse clip at fractional pixels.
+                            // Inset only the caster, keeping the glass and its clip intact.
+                            Path caster = outline;
+                            if (kind == HEADER_BUTTON || seamless) {
+                                float radius = Math.min(w, h) * .5f;
+                                float inset = Math.min(2f, radius * .5f);
+                                shadowCaster.rewind();
+                                shadowCaster.addRoundRect(inset, inset, w - inset, h - inset,
+                                        radius - inset, radius - inset, Path.Direction.CW);
+                                caster = shadowCaster;
+                            }
+                            if (kind == HEADER_BUTTON) drawHeaderShadow(canvas, caster, rect);
+                            else canvas.drawPath(caster, shadow);
                         } finally {
                             canvas.restoreToCount(outside);
                         }
@@ -114,10 +145,12 @@ final class KyantGlassRenderer {
                 canvas.drawRect(0, 0, w, h, fill);
                 fill.setShader(null);
             }
-            rim.setShader(surface == null ? null : surface.highlight);
-            rim.setColor(surface != null && surface.highlight != null ? 0x80ffffff : 0x36ffffff);
-            if (kind == PANEL) canvas.clipRect(0, 0, w, r);
-            canvas.drawPath(outline, rim);
+            if (!seamless) {
+                rim.setShader(surface == null ? null : surface.highlight);
+                rim.setColor(surface != null && surface.highlight != null ? 0x80ffffff : 0x36ffffff);
+                if (kind == PANEL) canvas.clipRect(0, 0, w, r);
+                canvas.drawPath(outline, rim);
+            }
         } finally {
             canvas.restoreToCount(save);
         }

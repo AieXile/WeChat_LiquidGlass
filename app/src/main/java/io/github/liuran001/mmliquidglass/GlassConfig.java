@@ -7,8 +7,6 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import java.lang.ref.WeakReference;
-import java.util.concurrent.Executor;
-import java.util.concurrent.Executors;
 
 /** Existing host-local cache. The narrow module-side appearance bridge reconciles explicit edits. */
 final class GlassConfig {
@@ -17,18 +15,27 @@ final class GlassConfig {
     static final String BLACK_TABS = "black_tabs";
     static final String FLOATING_TABS = "floating_tabs";
     static final String FLOATING_CHAT = "floating_chat";
+    static final String TITLE_CAPSULE = AppearanceProtocol.TITLE_KEY;
+    static final String HOME_BAR_OFFSET = AppearanceProtocol.OFFSET_KEY;
     static final String MODULE_PREFS = "appearance";
     private static final String PREFS = "wx_liquid_glass_cfg";
-    static volatile int barOffsetDp = 18;
+    static volatile int barOffsetDp = AppearanceProtocol.OFFSET_DEFAULT_DP;
     private static final String TAB_COLOR = "tab_color";
     static volatile int tabColor;
     static volatile boolean floatingTabs = true;
     static volatile boolean floatingChat = true;
+    static volatile boolean titleCapsule;
     private static boolean defaultBlack;
     private static SharedPreferences local;
     private static Context bridgeContext;
     private static Handler main;
-    private static final Executor SYNC_WORKER = Executors.newSingleThreadExecutor();
+    private static final HostWorker SYNC_WORKER = HostWorker.SETTINGS;
+
+    static synchronized void cancelCallbacks() {
+        if (main != null) main.removeCallbacksAndMessages(null);
+        main = null;
+        bridgeContext = null;
+    }
     private static final long[] revisions = new long[AppearanceProtocol.COUNT];
     private static final long[] generations = new long[AppearanceProtocol.COUNT];
     private static final boolean[] dirty = new boolean[AppearanceProtocol.COUNT];
@@ -47,9 +54,12 @@ final class GlassConfig {
         if (local != null) return;
         try {
             local = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
-            barOffsetDp = local.getInt("barOffsetDp", barOffsetDp);
+            Object cachedOffset=local.getAll().get("barOffsetDp");
+            barOffsetDp=AppearanceProtocol.valid(AppearanceProtocol.OFFSET,cachedOffset)
+                    ?(Integer)cachedOffset:AppearanceProtocol.OFFSET_DEFAULT_DP;
             floatingTabs = local.getBoolean(FLOATING_TABS, true);
             floatingChat = local.getBoolean(FLOATING_CHAT, true);
+            titleCapsule = local.getBoolean(TITLE_CAPSULE, false);
             readColor();
         } catch (Throwable th) {
             local = null;
@@ -102,6 +112,8 @@ final class GlassConfig {
     private static Object value(int i) {
         if(i==0)return floatingTabs;
         if(i==1)return floatingChat;
+        if(i==AppearanceProtocol.TITLE)return titleCapsule;
+        if(i==AppearanceProtocol.OFFSET)return barOffsetDp;
         return tabColor;
     }
 
@@ -124,6 +136,7 @@ final class GlassConfig {
         markDirty(e,i);e.apply();
         if (FLOATING_TABS.equals(key)) floatingTabs = value;
         if (FLOATING_CHAT.equals(key)) floatingChat = value;
+        if (TITLE_CAPSULE.equals(key)) titleCapsule = value;
         requestSync();
     }
 
@@ -157,7 +170,7 @@ final class GlassConfig {
             }
             HostDiagnostics.appearanceStatus="RECEIVED";
             Bundle ack=new Bundle();
-            boolean tabsChanged=false,chatChanged=false,colorChanged=false;
+            boolean tabsChanged=false,chatChanged=false,colorChanged=false,offsetChanged=false;
             boolean committed;
             synchronized(GlassConfig.class){
                 if(local==null)return;
@@ -177,6 +190,16 @@ final class GlassConfig {
                     boolean changed=!wanted.equals(value(i));
                     if(i==0){ floatingTabs=(Boolean)wanted;edit.putBoolean(FLOATING_TABS,floatingTabs);tabsChanged=changed; }
                     else if(i==1){ floatingChat=(Boolean)wanted;edit.putBoolean(FLOATING_CHAT,floatingChat);chatChanged=changed; }
+                    else if(i==AppearanceProtocol.TITLE){
+                        titleCapsule=(Boolean)wanted;
+                        edit.putBoolean(TITLE_CAPSULE,titleCapsule);
+                        chatChanged |= changed && floatingChat;
+                    }
+                    else if(i==AppearanceProtocol.OFFSET){
+                        barOffsetDp=(Integer)wanted;
+                        edit.putInt("barOffsetDp",barOffsetDp);
+                        offsetChanged=changed;
+                    }
                     else if (changed) {
                         // A read-only sync must not pin the inherited LSPosed/black_tabs default.
                         tabColor = (Integer)wanted;
@@ -189,11 +212,11 @@ final class GlassConfig {
                 }
                 committed=edit.commit();
             }
-            if(tabsChanged || chatChanged || colorChanged){
-                final boolean t=tabsChanged,h=chatChanged,c=colorChanged;
+            if(tabsChanged || chatChanged || colorChanged || offsetChanged){
+                final boolean t=tabsChanged,h=chatChanged,c=colorChanged,b=offsetChanged;
                 Handler dispatcher;
                 synchronized(GlassConfig.class){dispatcher=main;}
-                if(dispatcher!=null)dispatcher.post(() -> applyRuntime(t,h,c));
+                if(dispatcher!=null)dispatcher.post(() -> applyRuntime(t,h,c,b));
             }
             // Acknowledgement is strictly after values are loaded and local cache commit succeeds;
             // it does not claim that the hooked UI has rendered or changed.
@@ -221,10 +244,11 @@ final class GlassConfig {
         return true;
     }
 
-    private static void applyRuntime(boolean tabs,boolean chat,boolean color) {
+    private static void applyRuntime(boolean tabs,boolean chat,boolean color,boolean offset) {
         try {
             HostApp app=LiquidGlassModule.app();
             if(color)LiquidGlassInstaller.invalidateAppearance();
+            if(offset&&floatingTabs)LiquidGlassInstaller.refreshBarOffset();
             if(chat){
                 if(app==HostApp.QQ)QQChat.refresh(floatingChat);
                 else if(app==HostApp.WECHAT)WeChatComposer.refreshWindows(floatingChat);

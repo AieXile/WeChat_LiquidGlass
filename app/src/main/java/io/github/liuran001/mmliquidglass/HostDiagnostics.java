@@ -12,14 +12,12 @@ import java.lang.ref.WeakReference;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
-import java.util.concurrent.Executor;
-import java.util.concurrent.Executors;
 
 // Only module-defined stages, geometry, class/field identifiers and switches.
 // Never pass views, user text, conversation identifiers or exception messages.
 final class HostDiagnostics {
     static final String OPTION = "LiquidGlass 适配诊断";
-    private static final Executor WORKER = Executors.newSingleThreadExecutor();
+    private static final HostWorker WORKER = HostWorker.DIAGNOSTICS;
     private static final Map<String, String> last = new HashMap<>();
     private static final String CACHE = "liquidglass_diagnostics_v2";
     private static final String SESSION = UUID.randomUUID().toString().substring(0, 8);
@@ -38,8 +36,7 @@ final class HostDiagnostics {
     // A disabled probe may recognize once and detach. Keep only in-process genuine
     // selector bits, then retry delivery separately from the potentially long journal.
     // No stored historical values, host preferences or scope can set a bit.
-    private static final java.util.concurrent.ScheduledExecutorService CAPABILITY_WORKER=
-            Executors.newSingleThreadScheduledExecutor();
+    private static final HostWorker CAPABILITY_WORKER = HostWorker.REPORT;
     private static int capabilityMask,capabilityRetries;
     private static boolean capabilityBusy, reconnectPending;
     private static long capabilityNext, capabilityLastAttempt;
@@ -160,7 +157,7 @@ final class HostDiagnostics {
             }
             int theme = app.getResources().getConfiguration().uiMode & 48;
             String signature = event.name() + detail + "/" + theme + "/" + GlassConfig.tabColor
-                    + "/" + GlassConfig.floatingTabs + "/" + GlassConfig.floatingChat;
+                    + "/" + GlassConfig.floatingTabs + "/" + GlassConfig.floatingChat + "/" + GlassConfig.titleCapsule;
             if (!signature.equals(last.get(event.area))) {
                 Bundle data = new Bundle();
                 data.putInt("hooks", hooks);
@@ -176,6 +173,7 @@ final class HostDiagnostics {
                 data.putInt("tint", GlassConfig.tabColor);
                 data.putBoolean("tabs", GlassConfig.floatingTabs);
                 data.putBoolean("chat", GlassConfig.floatingChat);
+                data.putBoolean("titleCapsule", GlassConfig.titleCapsule);
                 data.putString("sequence", SESSION + "#" + ++sequence);
                 data.putString("detail", detail);
                 data.putString("time", Diagnostics.now());

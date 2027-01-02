@@ -34,8 +34,8 @@ android {
         applicationId = "io.github.aiexile.liquidglass"
         minSdk = 26
         targetSdk = 34
-        versionCode = providers.gradleProperty("releaseCode").map { it.toInt() }.orElse(28).get()
-        versionName = providers.gradleProperty("releaseVersion").orElse("0.3.3").get()
+        versionCode = providers.gradleProperty("releaseCode").map { it.toInt() }.orElse(29).get()
+        versionName = providers.gradleProperty("releaseVersion").orElse("0.3.4").get()
         buildConfigField("String", "CAPABILITY_SOURCE_ID", "\"$capabilitySourceDigest\"")
     }
 

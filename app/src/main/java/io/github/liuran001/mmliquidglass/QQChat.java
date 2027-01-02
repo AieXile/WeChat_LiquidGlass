@@ -80,6 +80,8 @@ final class QQChat implements View.OnAttachStateChangeListener, ViewTreeObserver
     private boolean dirty = true;
     private boolean animating, pendingHide;
     private View root;
+    private boolean checkedShortcuts, checkingPlacement;
+    private View recoveredShortcuts;
     private QQChatViewport viewport;
     private QQDock dock;
     private QQChatShadows shadows;
@@ -140,6 +142,7 @@ final class QQChat implements View.OnAttachStateChangeListener, ViewTreeObserver
             observer.removeOnPreDrawListener(this);
         }
         decor.setTag(WATCHER, null);
+        releaseShortcuts();
         restore();
     }
 
@@ -182,6 +185,7 @@ final class QQChat implements View.OnAttachStateChangeListener, ViewTreeObserver
                 dirty = false;
                 View current = findChat();
                 if (root != current) {
+                    releaseShortcuts();
                     restore();
                     root = current;
                     if (root != null) {
@@ -190,7 +194,7 @@ final class QQChat implements View.OnAttachStateChangeListener, ViewTreeObserver
                         ViewTrace.capture(root, DiagnosticEvent.QQ_TREE);
                     }
                 }
-                if (root != null) bind();
+                if (root != null && !bind()) return false;
             }
             if (!surfaces.isEmpty()) {
                 views.updateMessageScroll();
@@ -280,24 +284,66 @@ final class QQChat implements View.OnAttachStateChangeListener, ViewTreeObserver
         return false;
     }
 
-    private void bind() {
+    private void releaseShortcuts() {
+        if (recoveredShortcuts != null && recoveredShortcuts.getVisibility() == View.VISIBLE)
+            recoveredShortcuts.setVisibility(View.GONE);
+        recoveredShortcuts = null;
+        checkedShortcuts = checkingPlacement = false;
+    }
+
+    // Only correct the initial layout. Let QQ own all subsequent changes
+    // (fullscreen, voice, mute, etc.). Never draw a strip over the editor.
+    private boolean layoutShortcuts(boolean hasDock) {
+        if (recoveredShortcuts != null && (views.tools != recoveredShortcuts || views.fullscreen)) {
+            recoveredShortcuts = null;
+            checkingPlacement = false;
+        }
+        if (checkingPlacement) {
+            checkingPlacement = false;
+            View bar = recoveredShortcuts;
+            float dp = bar.getResources().getDisplayMetrics().density;
+            bar.getLocationInWindow(position);
+            int top = position[1];
+            if (hasDock) views.row.getLocationInWindow(position);
+            if (!hasDock || QQChatLayout.dockHeight(views.row.getHeight(), top - position[1],
+                    bar.getHeight(), bar.getPaddingBottom(), dp) <= views.row.getHeight()) {
+                bar.setVisibility(View.GONE);
+                recoveredShortcuts = null;
+                dirty = true;
+                return false;
+            }
+        }
+        if (checkedShortcuts || !hasDock || views.bars + views.hiddenBars == 0) return true;
+        checkedShortcuts = true;
+        View bar = views.initialShortcutBar();
+        if (!(bar instanceof ViewGroup) || bar.getVisibility() != View.GONE
+                || views.row.getHeight() <= 0 || views.row.getHeight() > 72 * root.getResources().getDisplayMetrics().density
+                || !QQChatMode.simpleTheme(root.getClass().getClassLoader())) return true;
+        recoveredShortcuts = bar;
+        checkingPlacement = dirty = true;
+        bar.setVisibility(View.VISIBLE);
+        return false;
+    }
+
+    private boolean bind() {
         View row = views.row, editor = views.editor, title = views.title, tools = views.tools;
         View label = views.muteLabel, input = views.muteInput;
         View list = views.messages, wallpaper = views.wallpaper, send = views.send;
         boolean located = views.locate(root);
         String summary = views.page + views.summary();
         HostDiagnostics.record(root, DiagnosticEvent.QQ_LAYOUT, summary + " " + QQChatMode.status());
-        if (views.fullscreen) {
-            if (!surfaces.isEmpty()) restore();
-            return;
-        }
         if (!(views.back instanceof TextView) || !(views.title instanceof ViewGroup)) views.title = null;
         boolean hasDock = located && views.row.getWidth() > 0 && (views.muteLabel != null
                 ? validMutedPanel() : views.editor instanceof EditText && views.send != null);
+        if (!layoutShortcuts(hasDock)) return false;
+        if (views.fullscreen) {
+            if (!surfaces.isEmpty()) restore();
+            return true;
+        }
         if (!(views.messages instanceof ViewGroup) || (!hasDock && !views.canStyleTitle())) {
             if (views.hasChatContent()) HostDiagnostics.record(root, DiagnosticEvent.QQ_CHAT_LAYOUT, summary);
             restore();
-            return;
+            return true;
         }
         if (!hasDock) {
             views.row = views.editor = views.tools = views.send = null;
@@ -306,13 +352,13 @@ final class QQChat implements View.OnAttachStateChangeListener, ViewTreeObserver
         if (!surfaces.isEmpty() && row == views.row && editor == views.editor && title == views.title
                 && label == views.muteLabel && input == views.muteInput
                 && tools == views.tools && list == views.messages && wallpaper == views.wallpaper
-                && send == views.send) return;
+                && send == views.send) return true;
         restore();
         ViewGroup controls = controls(views);
         if (controls == null || (views.tools != null && !(views.tools instanceof ViewGroup))) {
             HostDiagnostics.record(root, DiagnosticEvent.QQ_CHAT_LAYOUT, views.page + (controls == null
                     ? "缺少共同控制层" : HostDiagnostics.type("工具栏", ViewGroup.class, views.tools)));
-            return;
+            return true;
         }
         if(hasDock)HostDiagnostics.observeCapability(root,CapabilityStore.CHAT);
         if (Build.VERSION.SDK_INT >= 31 && controls.isHardwareAccelerated()) shadows = new QQChatShadows(controls);
@@ -327,9 +373,11 @@ final class QQChat implements View.OnAttachStateChangeListener, ViewTreeObserver
                 : views.muteLabel != null ? DiagnosticEvent.QQ_MUTED
                 : views.title == null ? DiagnosticEvent.CHAT_BOUND : DiagnosticEvent.QQ_CHAT_BOUND;
         HostDiagnostics.record(root, event, views.page + "消息扩展=" + (viewport != null)
+                + (recoveredShortcuts != null ? " 简洁模式快捷栏已恢复" : "")
                 + (hasDock ? "" : " " + views.summary()));
         LiquidGlassModule.log(4, "QQ AIO bound: title=" + (views.title != null) + " tools="
                 + (views.tools != null) + " wallpaper=" + (views.wallpaper != null));
+        return true;
     }
 
     private boolean validMutedPanel() { return validMutedPanel(views,position); }

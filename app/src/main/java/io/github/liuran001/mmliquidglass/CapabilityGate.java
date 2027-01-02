@@ -30,6 +30,30 @@ final class CapabilityGate {
         return mask==0?Report.CONNECTED:Report.OBSERVED;
     }
     static boolean accepts(Report status){return status==Report.CONNECTED||status==Report.OBSERVED;}
+    static boolean needsReload(Report report, boolean frameworkStale) {
+        return report == Report.LEGACY || report == Report.MODULE_MISMATCH
+                || (frameworkStale && report == Report.NONE);
+    }
+    static boolean mainTarget(String pkg, int uid, String process, int targetUid) {
+        return uid > 0 && uid == targetUid && pkg != null && pkg.equals(process);
+    }
+    // Fixed supported package, same Android user; never clear data.
+    static String restartCommand(String pkg, int moduleUid, int targetUid) {
+        if (!("com.tencent.mm".equals(pkg) || "com.tencent.mobileqq".equals(pkg))
+                || moduleUid < 10000 || targetUid < 10000 || moduleUid / 100000 != targetUid / 100000)
+            return null;
+        return "am force-stop --user " + (moduleUid / 100000) + " " + pkg;
+    }
+    static String restartAndLaunchCommand(String pkg, int moduleUid, int targetUid, String componentPackage, String cls) {
+        String stop = restartCommand(pkg, moduleUid, targetUid);
+        if (stop == null || !pkg.equals(componentPackage) || cls == null
+                || !cls.matches("[A-Za-z0-9_.$]+")) return null;
+        int user = moduleUid / 100000;
+        return "if [ \"$(/system/bin/id -u)\" != 0 ]; then exit 71; fi; "
+                + "/system/bin/" + stop + " >/dev/null 2>&1 || exit 72; "
+                + "/system/bin/am start --user " + user + " -a android.intent.action.MAIN "
+                + "-c android.intent.category.LAUNCHER -n '" + pkg + "/" + cls + "' >/dev/null 2>&1 || exit 73; exit 0";
+    }
     static String hostIdentity(String pkg,String version,long firstInstall,long lastUpdate){
         if(pkg==null||pkg.isEmpty()||version==null||version.isEmpty()||firstInstall<=0||lastUpdate<=0)return "";
         return token(pkg+"|"+version+"|"+firstInstall+"|"+lastUpdate);

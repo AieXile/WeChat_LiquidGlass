@@ -65,6 +65,8 @@ final class QQSettings {
         Object tabsRow = newRow.newInstance(newLabel.newInstance(HostSettings.TABS), tabs);
         Object chat = newSwitch.newInstance(GlassConfig.floatingChat, null, true);
         Object chatRow = newRow.newInstance(newLabel.newInstance(HostSettings.CHAT), chat);
+        Object title = newSwitch.newInstance(GlassConfig.titleCapsule, null, true);
+        Object titleRow = newRow.newInstance(newLabel.newInstance(HostSettings.TITLE_CAPSULE), title);
         Object colorRow = null;
         Method enabled = null;
         try {
@@ -76,13 +78,15 @@ final class QQSettings {
         }
         Object optionalColor = colorRow;
         Method setEnabled = enabled;
-        for (Object option : new Object[]{tabs, chat}) {
+        for (Object option : new Object[]{tabs, chat, title}) {
+            String key = option == tabs ? GlassConfig.FLOATING_TABS
+                    : option == chat ? GlassConfig.FLOATING_CHAT : GlassConfig.TITLE_CAPSULE;
             listen.invoke(option, (CompoundButton.OnCheckedChangeListener) (button, value) -> {
                 try {
                     checked.invoke(option, value);
-                    HostSettings.change(option == tabs ? GlassConfig.FLOATING_TABS : GlassConfig.FLOATING_CHAT, value);
+                    HostSettings.change(key, value);
                     if (option == tabs) QQPreview.update(list);
-                    if (optionalColor != null) {
+                    if (option != title && optionalColor != null) {
                         setEnabled.invoke(optionalColor, HostSettings.colorEnabled());
                         change.invoke(adapter, optionalColor);
                     }
@@ -102,7 +106,7 @@ final class QQSettings {
         } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
             LiquidGlassModule.logErr("QQ diagnostics row", e);
         }
-        Object items = Array.newInstance(item, models.size() + (colorRow == null ? 2 : 3) + (report == null ? 0 : 1));
+        Object items = Array.newInstance(item, models.size() + 3 + (colorRow == null ? 0 : 1) + (report == null ? 0 : 1));
         int index = 0;
         for (int i = 0; i < models.size(); i++) {
             Array.set(items, index++, models.get(i));
@@ -110,6 +114,7 @@ final class QQSettings {
                 Array.set(items, index++, tabsRow);
                 if (colorRow != null) Array.set(items, index++, colorRow);
                 Array.set(items, index++, chatRow);
+                Array.set(items, index++, titleRow);
                 if (report != null) Array.set(items, index++, report);
             }
         }

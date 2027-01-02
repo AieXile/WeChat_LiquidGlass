@@ -2,6 +2,7 @@ package io.github.liuran001.mmliquidglass;
 
 import android.annotation.TargetApi;
 import android.app.Activity;
+import android.app.Application;
 import android.app.Instrumentation;
 import android.content.SharedPreferences;
 import android.util.Log;
@@ -18,6 +19,8 @@ public class LiquidGlassModule extends XposedModule {
     private static boolean chatGapLogged;
     private static volatile LiquidGlassModule sSelf;
     private SharedPreferences appearance;
+    private final HostLifetime lifetime = new HostLifetime();
+    private static volatile boolean retired;
     private final SharedPreferences.OnSharedPreferenceChangeListener appearanceListener = new LiquidGlassModule$$ExternalSyntheticLambda0();
 
     interface AfterCallback {
@@ -88,6 +91,7 @@ public class LiquidGlassModule extends XposedModule {
             throw new IllegalStateException("module instance not attached yet");
         }
         liquidGlassModule.hook(executable).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain -> {
+            if (retired) return chain.proceed();
             try {
                 beforeCallback.before(chain);
             } catch (Throwable th) {
@@ -99,6 +103,7 @@ public class LiquidGlassModule extends XposedModule {
 
     static /* synthetic */ Object lambda$hookAfter$1(AfterCallback afterCallback, XposedInterface.Chain chain) throws Throwable {
         Object objProceed = chain.proceed();
+        if (retired) return objProceed;
         try {
             afterCallback.after(chain);
         } catch (Throwable th) {
@@ -119,16 +124,18 @@ public class LiquidGlassModule extends XposedModule {
         sApp = hostAppForProcess;
         HostDiagnostics.framework = getFrameworkName() + " " + getFrameworkVersion() + " API " + getApiVersion();
         loadAppearance();
-        // A direct launch can build the AIO before the first activity resumes.
-        if (hostAppForProcess == HostApp.QQ) {
+        if (!(moduleLoadedParam instanceof HotReloadedParam)) {
             try {
-                hookBefore(Instrumentation.class.getMethod("callApplicationOnCreate", android.app.Application.class),
+                hookBefore(Instrumentation.class.getMethod("callApplicationOnCreate", Application.class),
                         chain -> {
-                            android.app.Application qq = (android.app.Application) chain.getArg(0);
-                            if (HostApp.QQ.pkg.equals(qq.getPackageName())) GlassConfig.load(qq);
+                            Application app = (Application) chain.getArg(0);
+                            if (!hostAppForProcess.pkg.equals(app.getPackageName())) return;
+                            // A direct QQ launch can build the AIO before the first activity resumes.
+                            if (hostAppForProcess == HostApp.QQ) GlassConfig.load(app);
+                            lifetime.attach(app);
                         });
             } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
-                logErr("QQ early config unavailable", e);
+                logErr("application lifecycle unavailable", e);
             }
         }
         try {
@@ -140,10 +147,12 @@ public class LiquidGlassModule extends XposedModule {
     }
 
     static /* synthetic */ Object lambda$onModuleLoaded$2(HostApp hostApp, XposedInterface.Chain chain) throws Throwable {
+        if (retired) return chain.proceed();
         if (hostApp == HostApp.QQ && chain.getArg(0) instanceof Activity) {
             GlassConfig.load((Activity) chain.getArg(0));
         }
         Object objProceed = chain.proceed();
+        if (retired) return objProceed;
         try {
             Object arg = chain.getArg(0);
             if (arg instanceof Activity) {
@@ -194,6 +203,7 @@ public class LiquidGlassModule extends XposedModule {
 
     /* JADX INFO: Access modifiers changed from: private */
     public static void updateAppearance(SharedPreferences sharedPreferences) {
+        if (retired) return;
         int previous = GlassConfig.tabColor;
         GlassConfig.setDefaultBlack(sharedPreferences.getBoolean(GlassConfig.BLACK_TABS, false));
         if (GlassConfig.tabColor != previous) {
@@ -211,14 +221,46 @@ public class LiquidGlassModule extends XposedModule {
         }
         sApp = hostAppForPackage;
         log(4, "target package loaded: " + String.valueOf(hostAppForPackage) + " classLoader=" + String.valueOf(packageLoadedParam.getDefaultClassLoader()));
-        TabBarBridge.install(hostAppForPackage, packageLoadedParam.getDefaultClassLoader());
+        installPackage(hostAppForPackage, packageLoadedParam.getDefaultClassLoader());
+    }
+
+    private void installPackage(HostApp hostAppForPackage, ClassLoader loader) {
+        TabBarBridge.install(hostAppForPackage, loader);
         if (hostAppForPackage == HostApp.WECHAT) {
             WeChatComposer.installTouchHook();
-            WeChatComposer.installFooterProbe(packageLoadedParam.getDefaultClassLoader());
+            WeChatComposer.installFooterProbe(loader);
             WeChatMenus.install();
         } else if (hostAppForPackage == HostApp.QQ) {
-            QQChatMode.install(this, packageLoadedParam.getDefaultClassLoader());
+            QQChatMode.install(this, loader);
         }
+    }
+
+    @Override public boolean onHotReloading(HotReloadingParam param) {
+        Application app = lifetime.idleApplication();
+        if (app == null || sApp == null || param.getExtras() == null
+                || !sApp.pkg.equals(param.getExtras().getString("host"))) return false;
+        // The application belongs to the host loader. Never transfer a module
+        // view, hook callback, settings object or cached capability mask.
+        param.setSavedInstanceState(new java.lang.ref.WeakReference<>(app));
+        if (!lifetime.retire(app)) return false;
+        retired = true;
+        if (appearance != null) appearance.unregisterOnSharedPreferenceChangeListener(appearanceListener);
+        return true;
+    }
+
+    @Override public void onHotReloaded(HotReloadedParam param) {
+        HostApp host = HostApp.forProcess(param.getProcessName());
+        if (host == null || !(param.getSavedInstanceState() instanceof java.lang.ref.WeakReference<?> ref)
+                || !(ref.get() instanceof Application app) || !host.pkg.equals(app.getPackageName()))
+            throw new IllegalStateException("Missing host application");
+        for (XposedInterface.HookHandle handle : param.getOldHookHandles()) handle.unhook();
+        // libxposed does not replay package/application callbacks on hot reload.
+        onModuleLoaded(param);
+        lifetime.attach(app);
+        installPackage(host, app.getClassLoader());
+        GlassConfig.load(app);
+        HostBridge.listen(app);
+        HostDiagnostics.resumeCapabilities(app);
     }
 
     static void log(int i, String str) {
